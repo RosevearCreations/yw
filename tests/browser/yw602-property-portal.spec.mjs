@@ -11,7 +11,7 @@ for(const width of [390,768,1440]){
    window.sb={auth:{getUser:async()=>({data:{user:{id:actor}}})},rpc:async(name,{p_action,p_payload})=>{
     const f=window.fixture;f.calls.push({name,p_action,p_payload});
     if(p_action==='list')return {data:{state:'authorized_properties',properties:[{company_id:company,site_id:site,company_name:'Fixture company',site_name:'Fixture property',access_role:f.role}]}};
-    if(p_action==='overview')return {data:{state:'property_overview',company_id:company,site_id:site,access_role:f.role,billing_performed:false,zones:[{id:zone,zone_name:'North bed',x:100,y:200,w:4000,h:2000,revision:1}],work_orders:[{id:job,work_order_number:'FIX-1',status:'scheduled'}],changes:[{id:req,zone_id:zone,description:'Mulch north bed',version:2,scope:'Supply and spread mulch',quantity:2,unit:'yards',total_cents:f.role==='payer'?7000:null,state:f.state}]}};
+    if(p_action==='overview')return {data:{state:'property_overview',company_id:company,site_id:site,access_role:f.role,can_approve:f.role==='payer',per_quote_cents:10000,approval_remaining_cents:10000,billing_performed:false,zones:[{id:zone,zone_name:'North bed',x:100,y:200,w:4000,h:2000,revision:1}],work_orders:[{id:job,work_order_number:'FIX-1',status:'scheduled'}],changes:[{id:req,zone_id:zone,description:'Mulch north bed',version:2,scope:'Supply and spread mulch',quantity:2,unit:'yards',total_cents:f.role==='payer'?7000:null,state:f.state}]}};
     if(p_action==='decide'&&f.role==='payer'){f.state='customer_accepted';return {data:{state:'decision_saved'}};}
     return {error:{message:'denied'}};
    }};
