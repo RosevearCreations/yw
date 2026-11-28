@@ -44,6 +44,7 @@ begin
   return jsonb_build_object('state','authorized_properties','properties',result);
  end if;
  company:=(p_payload->>'company_id')::uuid;site:=(p_payload->>'site_id')::uuid;
+ if customer_company is not null and customer_company is distinct from company then raise exception 'YW603 foreign tenant denied' using errcode='42501';end if;
  select c.owner_user_id into owner_id from public.ywi_companies c where c.id=company for update;
  if owner_id is null then raise exception 'YW602 tenant authority required' using errcode='42501';end if;
  select l.client_id into client from public.ywi_company_site_links_422 l
@@ -61,6 +62,7 @@ begin
   select l.per_quote_cents,l.total_cents into cap,budget from public.ywi_603_approval_limits l
   where l.company_id=company and l.site_id=site and l.customer_id=actor and l.expires_at>now() and l.approved_by=owner_id;
   can_approve:=actor_role in ('payer','manager','property_owner') and cap is not null and budget is not null;
+  if can_approve then select coalesce(sum(qx.total_cents),0) into spent from public.ywi_602_change_decisions dx join public.ywi_602_change_quotes qx on qx.request_id=dx.request_id and qx.version=dx.version join public.ywi_602_property_changes rx on rx.id=dx.request_id where rx.company_id=company and rx.site_id=site and dx.decided_by=actor and dx.decision='accept';end if;
  end if;
  if p_action='approval_limit' then
   if actor_role<>'owner' or p_payload->>'confirmed' is distinct from 'true' then raise exception 'YW603 owner confirmation required' using errcode='42501';end if;
@@ -115,7 +117,7 @@ begin
    where z.client_site_id=site and z.is_active=true order by z.sort_order,z.id limit 101
   ) r;
   if jsonb_array_length(result)>100 then raise exception 'YW602 zone limit exceeded';end if;
-  return jsonb_build_object('state','property_overview','company_id',company,'site_id',site,'access_role',actor_role,'can_approve',can_approve,'per_quote_cents',cap,'approval_budget_cents',budget,'zones',result,
+  return jsonb_build_object('state','property_overview','company_id',company,'site_id',site,'access_role',actor_role,'can_approve',can_approve,'per_quote_cents',cap,'approval_budget_cents',budget,'approval_remaining_cents',case when can_approve then greatest(0,budget-spent) else null end,'zones',result,
   'work_orders',(select coalesce(jsonb_agg(to_jsonb(w)),'[]'::jsonb) from
     (select wo.id,wo.work_order_number,wo.status from public.work_orders wo
     where wo.company_id=company and wo.client_site_id=site and wo.client_id=client
