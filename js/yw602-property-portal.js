@@ -142,7 +142,7 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
    const saved=el('p','New draft');saved.setAttribute('aria-live','polite');
    let draftId=null,revision=0;
    const save=el('button','Save service draft');save.type='submit';
-   const confirm=input('wizard_confirm','checkbox');
+   const confirm=input('wizard_confirm','checkbox',false);
    const sendDraft=button('Submit saved draft for review',async()=>{
     if(!draftId||revision<1||!confirm.checked){message.textContent='Save the current draft and confirm submission first.';return;}
     if(await mutate('draft_submit',{draft_id:draftId,expected_revision:revision,confirmed:true},sendDraft,'draft_submitted'))await overview();
@@ -157,10 +157,14 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
     mode.value=d?.mode||'guided';module.value=d?.module_key||'';zone.value=d?.zone_id||'';work.value=d?.work_order_id||'';quantity.value=d?.quantity||1;unit.value=d?.unit||'visit';season.value=d?.season||'unspecified';scope.value=d?.description||'';module.required=mode.value==='guided';confirm.checked=false;sendDraft.disabled=!d;saved.textContent=d?'Saved revision '+revision:'New draft';
    });
    draftForm.append(label('Resume service draft',resume),label('Request method',mode),label('Enabled service',module),label('Service zone',zone),label('Link existing work order (optional)',work),label('Measured quantity',quantity),label('Measurement unit',unit),label('Preferred season',season),guidance,label('Service scope',scope),save,saved,label('I confirm the saved scope for office review.',confirm),sendDraft);
+   const snapshot=()=>({zone_id:zone.value,work_order_id:work.value||null,mode:mode.value,module_key:module.value||null,quantity:Number(quantity.value),unit:unit.value,season:season.value,description:scope.value});
    draftForm.addEventListener('submit',async e=>{
-    e.preventDefault();if(!uuid(zone.value)||!mode.value||(mode.value==='guided'&&!module.value))return;
-    draftId=draftId||crypto.randomUUID();
-    if(await mutate('draft_save',{draft_id:draftId,expected_revision:revision,zone_id:zone.value,work_order_id:work.value||null,mode:mode.value,module_key:module.value||null,quantity:Number(quantity.value),unit:unit.value,season:season.value,description:scope.value},save,'draft_saved',r=>{revision=r.revision;})){saved.textContent='Saved revision '+revision;sendDraft.disabled=false;confirm.checked=false;}
+    e.preventDefault();if(busy||!uuid(zone.value)||!mode.value||(mode.value==='guided'&&!module.value))return;
+    draftId=draftId||crypto.randomUUID();const fields=snapshot(),saving=draftId;
+    sendDraft.disabled=true;resume.disabled=true;
+    const ok=await mutate('draft_save',{draft_id:saving,expected_revision:revision,...fields},save,'draft_saved',r=>{revision=r.revision;});
+    resume.disabled=false;
+    if(ok&&draftId===saving&&JSON.stringify(fields)===JSON.stringify(snapshot())){saved.textContent='Saved revision '+revision;sendDraft.disabled=false;confirm.checked=false;}else{sendDraft.disabled=true;confirm.checked=false;}
    });
    wizard.append(draftForm,el('h4','Submitted service requests'));
    for(const d of drafts.filter(x=>x.submitted_at)){
