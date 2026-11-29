@@ -114,12 +114,12 @@ reset role;
 -- Expire the independent fixture credential without touching production or waiting for wall time.
 update public.ywi_602_customer_identities set expires_at=now()-interval '1 second' where label='Second fixture actor';
 set local role anon;
-do $declare denied boolean:=false; expired_code text:=current_setting('yw604.fixture.other_code');begin
+do $expiry$declare denied boolean:=false; expired_code text:=current_setting('yw604.fixture.other_code');begin
  begin perform public.ywi_602_customer_portal(expired_code,'overview',jsonb_build_object('company_id',public.fixture_id(10),'site_id',public.fixture_id(20)));exception when insufficient_privilege then denied:=true;end;
  if not denied then raise exception 'expired credential accepted';end if;
-end$;
+end$expiry$;
 reset role;
-do $begin
+do $$begin
  if (select count(*) from public.ywi_604_service_drafts)<>2 or (select count(*) from public.ywi_602_property_changes)<>2 or (select count(*) from public.ywi_602_change_decisions)<>0 or (select count(*) from public.change_orders)<>0 then raise exception 'duplicate or premature financial/operational effect';end if;
  if has_table_privilege('anon','public.ywi_604_service_drafts','SELECT,INSERT,UPDATE,DELETE') or has_table_privilege('authenticated','public.ywi_604_service_drafts','SELECT,INSERT,UPDATE,DELETE') then raise exception 'private draft grants';end if;
 end$$;
