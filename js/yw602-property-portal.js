@@ -126,6 +126,59 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
    layout.addEventListener('submit',async e=>{e.preventDefault();const z=zones.find(x=>x.id===zoneSelect.value);if(!z)return;const p=Object.fromEntries(fields.map(n=>[n.name,Number(n.value)]));if(!validRect(p)){message.textContent='Zone must fit inside the schematic.';return;}if(await mutate('layout',{zone_id:z.id,expected_revision:z.revision??0,...p},save,'layout_saved'))await overview();});
    body.append(layout);
   }
+  if(role!=='site_contact'&&Array.isArray(data.service_modules)&&Array.isArray(data.service_drafts)){
+   const wizard=el('details');wizard.open=true;wizard.append(el('summary','Smart service wizard & custom requests'),el('p','Choose a guided service or describe a custom request. Save a private draft before submitting for contractor review. No price, booking or payment is confirmed.'));
+   const draftForm=el('form');draftForm.className='yw602-form';
+   const drafts=data.service_drafts.filter(d=>uuid(d.id)&&Number.isInteger(d.revision));
+   const mode=select('wizard_mode',[['guided','Guided service'],['custom','Custom request']]);mode.value='guided';
+   const module=select('wizard_module',data.service_modules.filter(k=>typeof k==='string').map(k=>[k,k.replaceAll('_',' ')]));
+   const zone=select('wizard_zone',zones.map(z=>[z.id,z.zone_name]));
+   const work=select('wizard_job',jobs.map(j=>[j.id,j.work_order_number+' · '+j.status]));work.required=false;work.options[0].textContent='No existing job · office review';
+   const quantity=input('wizard_quantity','number');quantity.min='0.001';quantity.max='1000000';quantity.step='0.001';quantity.value='1';
+   const unit=select('wizard_unit',[['visit','Visit'],['sq_ft','Square feet'],['sq_m','Square metres'],['linear_ft','Linear feet'],['linear_m','Linear metres'],['cubic_yard','Cubic yards'],['cubic_m','Cubic metres'],['hours','Hours'],['each','Each']]);unit.value='visit';
+   const season=select('wizard_season',[['unspecified','No preference'],['spring','Spring'],['summer','Summer'],['autumn','Autumn'],['winter','Winter']]);season.value='unspecified';
+   const scope=el('textarea');scope.name='wizard_scope';scope.required=true;scope.minLength=8;scope.maxLength=1000;
+   const guidance=el('p','Season preferences are requests only. Availability, weather and suitability must be confirmed by the contractor. Photo attachment is not enabled in this workflow.');
+   const saved=el('p','New draft');saved.setAttribute('aria-live','polite');
+   let draftId=null,revision=0;
+   const save=el('button','Save service draft');save.type='submit';
+   const confirm=input('wizard_confirm','checkbox',false);
+   const sendDraft=button('Submit saved draft for review',async()=>{
+    if(!draftId||revision<1||!confirm.checked){message.textContent='Save the current draft and confirm submission first.';return;}
+    if(await mutate('draft_submit',{draft_id:draftId,expected_revision:revision,confirmed:true},sendDraft,'draft_submitted'))await overview();
+   });sendDraft.disabled=true;
+   const change=()=>{module.required=mode.value==='guided';sendDraft.disabled=true;confirm.checked=false;saved.textContent='Unsaved changes — save before submitting.';};
+   draftForm.addEventListener('input',e=>{if(e.target!==confirm)change();});
+   draftForm.addEventListener('change',e=>{if(e.target!==confirm)change();});
+   zoneSelect.addEventListener('change',()=>{zone.value=zoneSelect.value;change();});
+   const resume=select('wizard_resume',drafts.filter(d=>!d.submitted_at).map(d=>[d.id,'Revision '+d.revision+' · '+d.description.slice(0,70)]));resume.required=false;resume.options[0].textContent='Start a new draft';
+   resume.addEventListener('change',()=>{
+    const d=drafts.find(x=>x.id===resume.value&&!x.submitted_at);draftId=d?.id||null;revision=d?.revision||0;
+    mode.value=d?.mode||'guided';module.value=d?.module_key||'';zone.value=d?.zone_id||'';work.value=d?.work_order_id||'';quantity.value=d?.quantity||1;unit.value=d?.unit||'visit';season.value=d?.season||'unspecified';scope.value=d?.description||'';module.required=mode.value==='guided';confirm.checked=false;sendDraft.disabled=!d;saved.textContent=d?'Saved revision '+revision:'New draft';
+   });
+   draftForm.append(label('Resume service draft',resume),label('Request method',mode),label('Enabled service',module),label('Service zone',zone),label('Link existing work order (optional)',work),label('Measured quantity',quantity),label('Measurement unit',unit),label('Preferred season',season),guidance,label('Service scope',scope),save,saved,label('I confirm the saved scope for office review.',confirm),sendDraft);
+   const snapshot=()=>({zone_id:zone.value,work_order_id:work.value||null,mode:mode.value,module_key:module.value||null,quantity:Number(quantity.value),unit:unit.value,season:season.value,description:scope.value});
+   draftForm.addEventListener('submit',async e=>{
+    e.preventDefault();if(busy||!uuid(zone.value)||!mode.value||(mode.value==='guided'&&!module.value))return;
+    draftId=draftId||crypto.randomUUID();const fields=snapshot(),saving=draftId;
+    sendDraft.disabled=true;resume.disabled=true;
+    const ok=await mutate('draft_save',{draft_id:saving,expected_revision:revision,...fields},save,'draft_saved',r=>{revision=r.revision;});
+    resume.disabled=false;
+    if(ok&&draftId===saving&&JSON.stringify(fields)===JSON.stringify(snapshot())){saved.textContent='Saved revision '+revision;sendDraft.disabled=false;confirm.checked=false;}else{sendDraft.disabled=true;confirm.checked=false;}
+   });
+   wizard.append(draftForm,el('h4','Submitted service requests'));
+   for(const d of drafts.filter(x=>x.submitted_at)){
+    const card=el('article');card.className='yw602-change';card.append(el('p',d.description),el('p',d.request_id?'Linked to original service request':'Submitted · office work-order linkage pending'));
+    if(role==='owner'&&!d.request_id){
+     const target=select('wizard_link_job',jobs.map(j=>[j.id,j.work_order_number+' · '+j.status]));
+     const link=button('Link submitted request for estimator review',async()=>{
+      if(!uuid(target.value)||!window.confirm('Link this request to the selected existing work order? This creates no new job or charge.'))return;
+      if(await mutate('draft_link',{draft_id:d.id,expected_revision:d.revision,work_order_id:target.value,confirmed:true},link,'draft_linked'))await overview();
+     });card.append(label('Existing work order for estimator',target),link);
+    }wizard.append(card);
+   }
+   body.append(wizard);
+  }
   const form=el('form');form.className='yw602-form';
   const job=select('job',jobs.map(j=>[j.id,j.work_order_number+' · '+j.status])),desc=el('textarea');desc.required=true;desc.minLength=8;desc.maxLength=1500;desc.placeholder='Describe the service or change needed.';
   const send=el('button','Submit zone service request');send.type='submit';
