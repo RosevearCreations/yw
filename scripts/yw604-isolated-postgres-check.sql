@@ -63,7 +63,7 @@ insert into public.work_orders(id,company_id,client_id,client_site_id,work_order
 set local role authenticated;
 do $$declare
  c uuid:=public.fixture_id(10);s uuid:=public.fixture_id(20);z uuid:=public.fixture_id(40);w uuid:=public.fixture_id(50);
- p jsonb:=jsonb_build_object('company_id',c,'site_id',s);r jsonb;cust uuid;code text;draft uuid:=public.fixture_id(70);draft2 uuid:=public.fixture_id(71); fields jsonb; denied boolean;req uuid;
+ p jsonb:=jsonb_build_object('company_id',c,'site_id',s);r jsonb;cust uuid;code text;other_cust uuid;other_code text;draft uuid:=public.fixture_id(70);draft2 uuid:=public.fixture_id(71); fields jsonb; denied boolean;req uuid;
 begin
  perform set_config('request.jwt.claim.sub',public.fixture_id(1)::text,true);
  r:=public.ywi_602_property_portal('customer_create',p||jsonb_build_object('label','Fixture wizard','confirmed',true));cust:=(r->>'customer_id')::uuid;code:=r->>'access_code';
@@ -74,6 +74,17 @@ begin
  denied:=false;begin perform public.ywi_602_customer_portal(code,'draft_save',fields||jsonb_build_object('module_key','snow'));exception when others then denied:=true;end;if not denied then raise exception 'disabled service accepted';end if;
  denied:=false;begin perform public.ywi_602_customer_portal(code,'draft_save',fields||jsonb_build_object('zone_id',public.fixture_id(41)));exception when insufficient_privilege then denied:=true;end;if not denied then raise exception 'foreign zone accepted';end if;
  r:=public.ywi_602_customer_portal(code,'draft_save',fields);if r->>'revision'<>'1' then raise exception 'draft create';end if;
+ -- Owner cannot see or link an unsubmitted customer draft; second actor cannot edit it.
+ set local role authenticated;perform set_config('request.jwt.claim.sub',public.fixture_id(1)::text,true);
+ r:=public.ywi_602_property_portal('overview',p);if jsonb_array_length(r->'service_drafts')<>0 then raise exception 'unsubmitted customer draft leaked to office';end if;
+ denied:=false;begin perform public.ywi_602_property_portal('draft_link',p||jsonb_build_object('draft_id',draft,'expected_revision',1,'work_order_id',w,'confirmed',true));exception when insufficient_privilege then denied:=true;end;if not denied then raise exception 'office linked unsubmitted draft';end if;
+ r:=public.ywi_602_property_portal('customer_create',p||jsonb_build_object('label','Second fixture actor','confirmed',true));other_cust:=(r->>'customer_id')::uuid;other_code:=r->>'access_code';
+ perform public.ywi_602_property_portal('grant',p||jsonb_build_object('user_id',other_cust,'access_role','resident','confirmed',true,'expires_at',now()+interval '2 days'));
+ perform set_config('request.jwt.claim.sub','',true);set local role anon;
+ r:=public.ywi_602_customer_portal(other_code,'overview',p);if jsonb_array_length(r->'service_drafts')<>0 then raise exception 'cross-actor draft leaked';end if;
+ denied:=false;begin perform public.ywi_602_customer_portal(other_code,'draft_save',fields||jsonb_build_object('expected_revision',1));exception when insufficient_privilege then denied:=true;end;if not denied then raise exception 'second actor cannot edit another draft';end if;
+ denied:=false;begin perform public.ywi_602_customer_portal(other_code,'draft_submit',p||jsonb_build_object('draft_id',draft,'expected_revision',1,'confirmed',true));exception when insufficient_privilege then denied:=true;end;if not denied then raise exception 'second actor submitted another draft';end if;
+
  r:=public.ywi_602_customer_portal(code,'draft_save',fields);if r->>'replayed'<>'true' then raise exception 'draft replay';end if;
  denied:=false;begin perform public.ywi_602_customer_portal(code,'draft_save',fields||jsonb_build_object('description','Changed stale scope'));exception when others then denied:=true;end;if not denied then raise exception 'stale draft accepted';end if;
  r:=public.ywi_602_customer_portal(code,'draft_save',fields||jsonb_build_object('expected_revision',1,'description','Updated north bed mulch'));if r->>'revision'<>'2' then raise exception 'draft revision';end if;
