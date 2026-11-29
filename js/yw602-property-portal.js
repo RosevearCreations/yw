@@ -37,10 +37,10 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
    if(a.error||!uuid(a.data?.user?.id))throw Error('Verified sign-in required');
    actor=a.data.user.id;
    const res=await call('list',{},g,actor);
-   if(res.state!=='authorized_properties'||!Array.isArray(res.properties)||res.properties.length>100||res.properties.some(p=>!uuid(p.company_id)||!uuid(p.site_id)||typeof p.site_name!=='string'||!['owner','manager','payer','resident'].includes(p.access_role)))throw Error('Invalid property roster');
+   if(res.state!=='authorized_properties'||!Array.isArray(res.properties)||res.properties.length>100||res.properties.some(p=>!uuid(p.company_id)||!uuid(p.site_id)||typeof p.site_name!=='string'||!['owner','manager','payer','resident','property_owner','site_contact'].includes(p.access_role)))throw Error('Invalid property roster');
    roster=res.properties.filter(p=>companyOnly?p.access_role==='owner'&&p.company_id===companyId():p.access_role!=='owner');
    for(const p of roster)picker.append(new Option(p.company_name+' · '+p.site_name+' · '+p.access_role,p.company_id+':'+p.site_id));
-   message.textContent=roster.length?'Choose a verified property.':'No authorized properties are available. No sample data has been substituted.';
+   message.textContent=roster.length?roster.length+' authorized properties · choose a property and its independent role.':'No authorized properties are available. No sample data has been substituted.';
   }catch(e){if(g===generation)message.textContent='HOLD · '+e.message;}
   finally{if(g===generation){busy=false;refresh.disabled=false;}}
  }
@@ -68,7 +68,10 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
  function render(){
   body.replaceChildren();if(!data||!selected)return;
   const {zones,work_orders:jobs,changes,access_role:role}=data;
-  body.append(el('h4',selected.site_name),el('p','Property plan · schematic from saved zone placements, not a surveyed aerial image. Unplaced zones are available in the list.'));
+  const canApprove=data.can_approve===true;
+  body.append(el('h4',selected.site_name+' · '+role.replaceAll('_',' ')),el('p','Property plan · schematic from saved zone placements, not a surveyed aerial image. Unplaced zones are available in the list.'));
+  if(canApprove)body.append(el('p','Approval authority · per quote '+money(data.per_quote_cents)+' · remaining property budget '+money(data.approval_remaining_cents)));
+  else if(role==='payer'||role==='manager'||role==='property_owner')body.append(el('p','No active financial approval delegation for this property.'));
   const zoneSelect=select('zone',zones.map(z=>[z.id,z.zone_name]));
   const map=el('div');map.className='yw602-zone-map';map.setAttribute('aria-label','Interactive property zone plan');
   for(const z of zones.filter(validRect)){
@@ -96,7 +99,7 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
    manage.append(create);
    const grant=el('form');grant.className='yw602-form';
    const who=select('customer',customers.map(c=>[c.id,c.label+' · '+(c.access_role&&!c.property_revoked_at?c.access_role:'no active property role')]));
-   const permission=select('access_role',[['manager','Property manager'],['payer','Authorized payer'],['resident','Resident']]);
+   const permission=select('access_role',[['property_owner','Property owner'],['manager','Property manager'],['payer','Authorized payer'],['resident','Resident'],['site_contact','Site contact (read-only)']]);
    const consent=input('confirmed','checkbox');const grantSave=el('button','Grant selected property role');grantSave.type='submit';
    grant.append(label('Customer identity',who),label('Property permission',permission),label('I approve this customer’s selected property access for 30 days.',consent),grantSave);
    grant.addEventListener('submit',async e=>{e.preventDefault();if(!consent.checked||!uuid(who.value))return;if(await mutate('grant',{user_id:who.value,access_role:permission.value,confirmed:true,expires_at:new Date(Date.now()+30*86400000).toISOString()},grantSave,'granted'))await overview();});
@@ -105,6 +108,16 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
      if(await mutate(action,{user_id:who.value,confirmed:true},b,expected,action==='customer_rotate'?showCode:undefined))await overview(action==='customer_rotate');});
     grant.append(b);
    }
+   const cap=input('per_quote','number'),budget=input('budget','number');for(const n of [cap,budget]){n.min='0';n.max='1000000';n.step='0.01';n.required=false;}
+   const approve=button('Set scoped financial approval limits',async()=>{
+    const c=customers.find(x=>x.id===who.value),end=Date.parse(c?.property_expires_at);
+    if(!c||!consent.checked||cap.value===''||budget.value===''||!Number.isFinite(end)||end<=Date.now()||!window.confirm('Authorize this customer to accept exact quotes within these CAD limits for this property only?'))return;
+    const per=Math.round(Number(cap.value)*100),total=Math.round(Number(budget.value)*100);
+    if(!Number.isSafeInteger(per)||!Number.isSafeInteger(total)||per<0||total<per)return;
+    if(await mutate('approval_limit',{user_id:c.id,per_quote_cents:per,total_cents:total,expires_at:new Date(Math.min(end,Date.now()+30*86400000)).toISOString(),confirmed:true},approve,'approval_limit_saved'))await overview();
+   });
+   who.addEventListener('change',()=>{const l=customers.find(c=>c.id===who.value)?.approval_limit;cap.value=l?String(l.per_quote_cents/100):'';budget.value=l?String(l.total_cents/100):'';});
+   grant.append(label('Per-quote limit (CAD)',cap),label('Cumulative property approval limit (CAD)',budget),approve);
    manage.append(grant);body.append(manage);
    const layout=el('form');layout.className='yw602-form';
    const fields=['x','y','w','h'].map(name=>{const n=input(name,'number');n.min=name==='x'||name==='y'?'0':'1';n.max='10000';n.step='1';layout.append(label({x:'Left (0–10000)',y:'Top (0–10000)',w:'Width',h:'Height'}[name],n));return n;});
@@ -119,11 +132,11 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
   form.append(label('Existing work order',job),label('Requested work',desc),send);
   form.addEventListener('submit',async e=>{e.preventDefault();if(!uuid(zoneSelect.value)||!uuid(job.value)){message.textContent='Select both a zone and a work order.';return;}nonce=nonce||crypto.randomUUID();
    if(await mutate('request',{zone_id:zoneSelect.value,work_order_id:job.value,description:desc.value,nonce},send,'request_saved')){nonce=null;await overview();}
-  });body.append(form,el('h4','Service request history'));
+  });if(role!=='site_contact')body.append(form);body.append(el('h4','Service request history'));
   for(const c of changes){
    const card=el('article');card.className='yw602-change';card.append(el('h5',zones.find(z=>z.id===c.zone_id)?.zone_name||'Property zone'),el('p',c.description),el('strong',states[c.state]||'Unknown state'));
-   if(c.version){card.append(el('p','Quote version '+c.version+' · '+c.scope),el('p',String(c.quantity)+' '+String(c.unit)));if(role==='payer'||role==='owner')card.append(el('p','Total including applicable taxes: '+money(c.total_cents)));}
-   if(role==='payer'&&c.state==='awaiting_payer_approval'&&Number.isSafeInteger(c.version)&&Number.isSafeInteger(c.total_cents)){
+   if(c.version){card.append(el('p','Quote version '+c.version+' · '+c.scope),el('p',String(c.quantity)+' '+String(c.unit)));if(canApprove||role==='owner')card.append(el('p','Total including applicable taxes: '+money(c.total_cents)));}
+   if(canApprove&&c.state==='awaiting_payer_approval'&&Number.isSafeInteger(c.version)&&Number.isSafeInteger(c.total_cents)){
     const consent=input('accept','checkbox');const confirm=label('I have reviewed this exact version and total.',consent);card.append(confirm);
     for(const [decision,title] of [['accept','Accept this quote'],['decline','Decline this quote']]){
      const act=button(title,async()=>{if(!consent.checked){message.textContent='Confirm you reviewed the exact quote first.';return;}
