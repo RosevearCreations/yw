@@ -78,7 +78,7 @@ begin
  set local role authenticated;perform set_config('request.jwt.claim.sub',public.fixture_id(1)::text,true);
  r:=public.ywi_602_property_portal('overview',p);if jsonb_array_length(r->'service_drafts')<>0 then raise exception 'unsubmitted customer draft leaked to office';end if;
  denied:=false;begin perform public.ywi_602_property_portal('draft_link',p||jsonb_build_object('draft_id',draft,'expected_revision',1,'work_order_id',w,'confirmed',true));exception when insufficient_privilege then denied:=true;end;if not denied then raise exception 'office linked unsubmitted draft';end if;
- r:=public.ywi_602_property_portal('customer_create',p||jsonb_build_object('label','Second fixture actor','confirmed',true));other_cust:=(r->>'customer_id')::uuid;other_code:=r->>'access_code';
+ r:=public.ywi_602_property_portal('customer_create',p||jsonb_build_object('label','Second fixture actor','confirmed',true));other_cust:=(r->>'customer_id')::uuid;other_code:=r->>'access_code';perform set_config('yw604.fixture.other_code',other_code,true);
  perform public.ywi_602_property_portal('grant',p||jsonb_build_object('user_id',other_cust,'access_role','resident','confirmed',true,'expires_at',now()+interval '2 days'));
  perform set_config('request.jwt.claim.sub','',true);set local role anon;
  r:=public.ywi_602_customer_portal(other_code,'overview',p);if jsonb_array_length(r->'service_drafts')<>0 then raise exception 'cross-actor draft leaked';end if;
@@ -111,7 +111,15 @@ begin
  r:=public.ywi_602_customer_portal(r->>'access_code','list','{}');if jsonb_array_length(r->'properties')<>1 then raise exception 'rotated credential rejected';end if;
 end$$;
 reset role;
-do $$begin
+-- Expire the independent fixture credential without touching production or waiting for wall time.
+update public.ywi_602_customer_identities set expires_at=now()-interval '1 second' where label='Second fixture actor';
+set local role anon;
+do $declare denied boolean:=false; expired_code text:=current_setting('yw604.fixture.other_code');begin
+ begin perform public.ywi_602_customer_portal(expired_code,'overview',jsonb_build_object('company_id',public.fixture_id(10),'site_id',public.fixture_id(20)));exception when insufficient_privilege then denied:=true;end;
+ if not denied then raise exception 'expired credential accepted';end if;
+end$;
+reset role;
+do $begin
  if (select count(*) from public.ywi_604_service_drafts)<>2 or (select count(*) from public.ywi_602_property_changes)<>2 or (select count(*) from public.ywi_602_change_decisions)<>0 or (select count(*) from public.change_orders)<>0 then raise exception 'duplicate or premature financial/operational effect';end if;
  if has_table_privilege('anon','public.ywi_604_service_drafts','SELECT,INSERT,UPDATE,DELETE') or has_table_privilege('authenticated','public.ywi_604_service_drafts','SELECT,INSERT,UPDATE,DELETE') then raise exception 'private draft grants';end if;
 end$$;
