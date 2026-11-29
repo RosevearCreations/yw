@@ -3,6 +3,8 @@ import fs from 'node:fs';
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 for(const width of [390,768,1440])test('YW604 private draft wizard '+width,async({page})=>{
  await page.setViewportSize({width,height:900});
+ await page.route('https://wizard-fixture.invalid/',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><body></body></html>'}));
+ await page.goto('https://wizard-fixture.invalid/');
  await page.setContent('<style>'+fs.readFileSync('theme-yw602.css','utf8')+'</style><main class="yw602-customer-page"><section id="portal"></section></main>');
  await page.evaluate(({actor,company,site,zone})=>{
   window.calls=[];window.drafts=[];
