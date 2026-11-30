@@ -78,8 +78,10 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
    const b=button(z.zone_name,()=>{zoneSelect.value=z.id;zoneSelect.dispatchEvent(new Event('change'));});
    const related=changes.filter(c=>c.zone_id===z.id);
    b.className='yw602-zone';b.style.left=z.x/100+'%';b.style.top=z.y/100+'%';b.style.width=z.w/100+'%';b.style.height=z.h/100+'%';
-   b.setAttribute('aria-label',z.zone_name+' · '+related.length+' change request(s)');
-   b.dataset.state=related.some(c=>c.state==='awaiting_payer_approval')?'approval':related.some(c=>c.state==='requested')?'issue':'neutral';
+   const issueRows=Array.isArray(data.service_issues)?data.service_issues.filter(i=>i.zone_id===z.id&&!['closed','withdrawn'].includes(i.status)):[];
+   b.setAttribute('aria-label',z.zone_name+' · '+related.length+' change request(s) · '+issueRows.length+' open service issue(s)');
+   if(issueRows.length)b.append(el('small',' · '+issueRows.length+' issue'+(issueRows.length===1?'':'s')));
+   b.dataset.state=issueRows.length?'issue':related.some(c=>c.state==='awaiting_payer_approval')?'approval':related.some(c=>c.state==='requested')?'issue':'neutral';
    map.append(b);
   }
   if(map.childElementCount)body.append(map);else body.append(el('p','No map geometry has been published for this property.'));
@@ -158,7 +160,9 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
     }
     if(!visible.length)list.append(el('p','No authorized reports for this selection.'));
    };
-   filter.addEventListener('change',redraw);area.append(label('Filter issue reports',filter),list);redraw();
+   filter.addEventListener('change',redraw);
+   zoneSelect.addEventListener('change',()=>{filter.value=zoneSelect.value||'all';redraw();});
+   area.append(label('Filter issue reports',filter),list);redraw();
    if(role!=='site_contact'){
     const form=el('form');form.className='yw602-form';
     const zone=select('issue_zone',zones.map(z=>[z.id,z.zone_name]));
