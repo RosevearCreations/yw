@@ -126,6 +126,58 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
    layout.addEventListener('submit',async e=>{e.preventDefault();const z=zones.find(x=>x.id===zoneSelect.value);if(!z)return;const p=Object.fromEntries(fields.map(n=>[n.name,Number(n.value)]));if(!validRect(p)){message.textContent='Zone must fit inside the schematic.';return;}if(await mutate('layout',{zone_id:z.id,expected_revision:z.revision??0,...p},save,'layout_saved'))await overview();});
    body.append(layout);
   }
+  if(Array.isArray(data.service_issues)){
+   const issues=data.service_issues.filter(i=>uuid(i.id)&&uuid(i.zone_id)&&Number.isInteger(i.revision)&&Array.isArray(i.timeline));
+   const area=el('section');area.append(el('h4','Property monitoring & service issues'),el('p','Reported issues and office acknowledgements are not automatic dispatch, charges or verified live GPS. Attachments are not enabled.'));
+   const filter=select('issue_filter',[['all','All authorized reports'],...zones.map(z=>[z.id,z.zone_name])]);filter.value='all';
+   const list=el('div');list.setAttribute('aria-live','polite');
+   const stateLabel=v=>String(v).replaceAll('_',' ');
+   const redraw=()=>{
+    list.replaceChildren();
+    const visible=issues.filter(i=>filter.value==='all'||i.zone_id===filter.value);
+    for(const i of visible){
+     const card=el('article');card.className='yw602-change';card.append(el('h5',zones.find(z=>z.id===i.zone_id)?.zone_name||'Authorized zone'),el('strong',stateLabel(i.status)+' · '+i.priority),el('p',i.kind.replaceAll('_',' ')+': '+i.description),el('p','Last reported update: '+new Date(i.updated_at).toLocaleString()));
+     const timeline=el('details');timeline.append(el('summary','Status history'));for(const e of i.timeline)timeline.append(el('p',stateLabel(e.status)+' · '+new Date(e.recorded_at).toLocaleString()+(e.note?' · '+e.note:'')));card.append(timeline);
+     const next={reported:'acknowledged',acknowledged:'scheduled',scheduled:'in_progress',in_progress:'completed',completed:'closed'}[i.status];
+     const canMove=role==='owner'&&next&&(!['scheduled','in_progress','completed'].includes(next)||uuid(i.work_order_id));
+     const canWithdraw=role!=='site_contact'&&i.own_report===true&&['reported','acknowledged'].includes(i.status);
+     if(canMove||canWithdraw){
+      const reason=input('issue_reason');reason.minLength=8;reason.maxLength=500;
+      card.append(label('Customer-safe status note',reason));
+      let operation=null,prior=null;
+      const run=async(action,status,control)=>{
+       if(reason.value.trim().length<8){message.textContent='Enter a customer-safe status reason.';return;}
+       const currentPayload={issue_id:i.id,expected_revision:i.revision,status,note:reason.value.trim(),confirmed:true};
+       const encoded=JSON.stringify(currentPayload);if(encoded!==prior){operation=crypto.randomUUID();prior=encoded;}
+       if(await mutate(action,{...currentPayload,operation_id:operation},control,'issue_updated'))await overview();
+      };
+      if(canMove){const b=button('Record '+stateLabel(next),()=>run('issue_triage',next,b));card.append(b);}
+      if(canWithdraw){const b=button('Withdraw my report',()=>run('issue_withdraw','withdrawn',b));card.append(b);}
+     }
+     list.append(card);
+    }
+    if(!visible.length)list.append(el('p','No authorized reports for this selection.'));
+   };
+   filter.addEventListener('change',redraw);area.append(label('Filter issue reports',filter),list);redraw();
+   if(role!=='site_contact'){
+    const form=el('form');form.className='yw602-form';
+    const zone=select('issue_zone',zones.map(z=>[z.id,z.zone_name]));
+    const job=select('issue_job',jobs.map(j=>[j.id,j.work_order_number+' · '+j.status]));job.required=false;job.options[0].textContent='No existing work order';
+    const kind=select('issue_kind',['maintenance','damage','service_request','safety_concern','other'].map(x=>[x,stateLabel(x)]));
+    const priority=select('issue_priority',['routine','priority','urgent'].map(x=>[x,x]));priority.value='routine';
+    const desc=el('textarea');desc.name='issue_description';desc.required=true;desc.minLength=8;desc.maxLength=1000;
+    const confirm=input('issue_confirm','checkbox',false),save=el('button','Report property issue');save.type='submit';
+    let issueId=null,operation=null,previous=null;
+    form.append(label('Affected zone',zone),label('Existing work order (optional)',job),label('Issue type',kind),label('Priority',priority),label('Describe issue',desc),label('I confirm this report for office review.',confirm),save);
+    form.addEventListener('submit',async e=>{
+     e.preventDefault();if(!confirm.checked||!uuid(zone.value))return;
+     const payload={zone_id:zone.value,work_order_id:job.value||null,kind:kind.value,priority:priority.value,description:desc.value.trim(),expected_revision:0,confirmed:true};
+     const key=JSON.stringify(payload);if(key!==previous){issueId=crypto.randomUUID();operation=crypto.randomUUID();previous=key;}
+     if(await mutate('issue_report',{...payload,issue_id:issueId,operation_id:operation},save,'issue_reported'))await overview();
+    });area.append(form);
+   }
+   body.append(area);
+  }
   if(role!=='site_contact'&&Array.isArray(data.service_modules)&&Array.isArray(data.service_drafts)){
    const wizard=el('details');wizard.open=true;wizard.append(el('summary','Smart service wizard & custom requests'),el('p','Choose a guided service or describe a custom request. Save a private draft before submitting for contractor review. No price, booking or payment is confirmed.'));
    const draftForm=el('form');draftForm.className='yw602-form';
