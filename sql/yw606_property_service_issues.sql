@@ -20,7 +20,7 @@ declare
  v integer; result jsonb; nonce uuid; body text; role_value text; exp timestamptz; cap bigint; budget bigint; spent bigint; can_approve boolean:=false;
  draft public.ywi_604_service_drafts%rowtype; draft_id uuid; draft_revision integer; mode_value text; module_value text; measure numeric; unit_value text; season_value text; draft_description text; draft_result jsonb;
  pricing jsonb; existing_pricing public.ywi_605_quote_pricing%rowtype; quote_terms text;
- issue public.ywi_606_service_issues%rowtype; issue_event public.ywi_606_issue_events%rowtype; issue_id uuid; operation_id uuid; issue_kind text; issue_priority text; issue_state text; issue_note text; next_revision integer;
+ issue public.ywi_606_service_issues%rowtype; issue_event public.ywi_606_issue_events%rowtype; issue_id uuid; v_issue_op uuid; issue_kind text; issue_priority text; issue_state text; issue_note text; next_revision integer;
  canonical public.change_orders%rowtype; handoff public.ywi_602_change_handoffs%rowtype;
 begin
  if actor is null then raise exception 'YW602 verified identity required' using errcode='42501';end if;
@@ -150,9 +150,9 @@ begin
  end if;
  if p_action in ('issue_report','issue_withdraw','issue_triage') then
   if actor_role='site_contact' or (p_action='issue_triage' and actor_role<>'owner') then raise exception 'YW606 scoped service issue authority required' using errcode='42501';end if;
-  issue_id:=(p_payload->>'issue_id')::uuid;operation_id:=(p_payload->>'operation_id')::uuid;
+  issue_id:=(p_payload->>'issue_id')::uuid;v_issue_op:=(p_payload->>'operation_id')::uuid;
   next_revision:=(p_payload->>'expected_revision')::integer;
-  if issue_id is null or operation_id is null or next_revision is null or next_revision<0 or p_payload->>'confirmed' is distinct from 'true' then raise exception 'YW606 issue identity, version and confirmation required';end if;
+  if issue_id is null or v_issue_op is null or next_revision is null or next_revision<0 or p_payload->>'confirmed' is distinct from 'true' then raise exception 'YW606 issue identity, version and confirmation required';end if;
   select * into issue from public.ywi_606_service_issues i where i.id=issue_id and i.company_id=company and i.site_id=site;
   if p_action='issue_report' then
    zone:=(p_payload->>'zone_id')::uuid;work:=nullif(p_payload->>'work_order_id','')::uuid;
@@ -160,11 +160,11 @@ begin
    if issue_kind is null or issue_kind not in ('maintenance','damage','service_request','safety_concern','other') or issue_priority is null or issue_priority not in ('routine','priority','urgent') or issue_note is null or length(issue_note) not between 8 and 1000 or next_revision<>0 then raise exception 'YW606 issue scope required';end if;
    if not exists(select 1 from public.client_site_zones z where z.id=zone and z.client_site_id=site and z.is_active=true) or (work is not null and not exists(select 1 from public.work_orders w where w.id=work and w.company_id=company and w.client_id=client and w.client_site_id=site)) then raise exception 'YW606 current zone or work authority required' using errcode='42501';end if;
    if issue.id is not null then
-    if issue.reported_by=actor and issue.customer_actor=(customer_company is not null) and issue.zone_id=zone and issue.work_order_id is not distinct from work and issue.kind=issue_kind and issue.priority=issue_priority and issue.description=issue_note and exists(select 1 from public.ywi_606_issue_events e where e.issue_id=issue.id and e.operation_id=operation_id and e.revision=1) then return jsonb_build_object('state','issue_reported','issue_id',issue.id,'revision',issue.revision,'replayed',true);end if;
+    if issue.reported_by=actor and issue.customer_actor=(customer_company is not null) and issue.zone_id=zone and issue.work_order_id is not distinct from work and issue.kind=issue_kind and issue.priority=issue_priority and issue.description=issue_note and exists(select 1 from public.ywi_606_issue_events e where e.issue_id=issue.id and e.operation_id=v_issue_op and e.revision=1) then return jsonb_build_object('state','issue_reported','issue_id',issue.id,'revision',issue.revision,'replayed',true);end if;
     raise exception 'YW606 issue identity conflict';
    end if;
    insert into public.ywi_606_service_issues(id,company_id,site_id,zone_id,work_order_id,reported_by,customer_actor,kind,priority,description,status,revision) values(issue_id,company,site,zone,work,actor,customer_company is not null,issue_kind,issue_priority,issue_note,'reported',1);
-   insert into public.ywi_606_issue_events(issue_id,revision,operation_id,actor_id,customer_actor,previous_status,next_status,note) values(issue_id,1,operation_id,actor,customer_company is not null,null,'reported',null);
+   insert into public.ywi_606_issue_events(issue_id,revision,operation_id,actor_id,customer_actor,previous_status,next_status,note) values(issue_id,1,v_issue_op,actor,customer_company is not null,null,'reported',null);
    return jsonb_build_object('state','issue_reported','issue_id',issue_id,'revision',1,'replayed',false,'billing_performed',false);
   end if;
   if issue.id is null or not exists(select 1 from public.client_site_zones z where z.id=issue.zone_id and z.client_site_id=site and z.is_active=true) or (issue.work_order_id is not null and not exists(select 1 from public.work_orders w where w.id=issue.work_order_id and w.company_id=company and w.client_id=client and w.client_site_id=site)) then raise exception 'YW606 current issue authority required' using errcode='42501';end if;
@@ -172,7 +172,7 @@ begin
   issue_state:=case when p_action='issue_withdraw' then 'withdrawn' else p_payload->>'status' end;
   issue_note:=nullif(btrim(p_payload->>'note'),'');
   if issue_note is null or length(issue_note) not between 8 and 500 then raise exception 'YW606 customer-safe transition reason required';end if;
-  select * into issue_event from public.ywi_606_issue_events e where e.issue_id=issue.id and e.operation_id=operation_id;
+  select * into issue_event from public.ywi_606_issue_events e where e.issue_id=issue.id and e.operation_id=v_issue_op;
   if issue_event.issue_id is not null then
    if issue_event.actor_id=actor and issue_event.customer_actor=(customer_company is not null) and issue_event.revision=next_revision+1 and issue_event.next_status=issue_state and issue_event.note=issue_note then return jsonb_build_object('state','issue_updated','issue_id',issue.id,'revision',issue.revision,'replayed',true);end if;
    raise exception 'YW606 operation reference conflict';
@@ -181,7 +181,7 @@ begin
   if not coalesce((p_action='issue_withdraw' and issue.status in ('reported','acknowledged')) or (p_action='issue_triage' and ((issue.status='reported' and issue_state='acknowledged') or (issue.status='acknowledged' and issue_state='scheduled') or (issue.status='scheduled' and issue_state='in_progress') or (issue.status='in_progress' and issue_state='completed') or (issue.status='completed' and issue_state='closed'))),false) then raise exception 'YW606 issue transition denied';end if;
   if issue_state in ('scheduled','in_progress','completed') and issue.work_order_id is null then raise exception 'YW606 existing work order required; no automatic scheduling';end if;
   if issue_state='completed' and not exists(select 1 from public.work_orders w where w.id=issue.work_order_id and w.company_id=company and w.client_id=client and w.client_site_id=site and lower(w.status)='completed') then raise exception 'YW606 original completed work order required';end if;
-  insert into public.ywi_606_issue_events(issue_id,revision,operation_id,actor_id,customer_actor,previous_status,next_status,note) values(issue.id,issue.revision+1,operation_id,actor,customer_company is not null,issue.status,issue_state,issue_note);
+  insert into public.ywi_606_issue_events(issue_id,revision,operation_id,actor_id,customer_actor,previous_status,next_status,note) values(issue.id,issue.revision+1,v_issue_op,actor,customer_company is not null,issue.status,issue_state,issue_note);
   update public.ywi_606_service_issues i set status=issue_state,revision=i.revision+1,updated_at=now() where i.id=issue.id;
   return jsonb_build_object('state','issue_updated','issue_id',issue.id,'revision',issue.revision+1,'replayed',false,'billing_performed',false);
  end if;
