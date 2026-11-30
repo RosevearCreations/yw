@@ -189,6 +189,12 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
   for(const c of changes){
    const card=el('article');card.className='yw602-change';card.append(el('h5',zones.find(z=>z.id===c.zone_id)?.zone_name||'Property zone'),el('p',c.description),el('strong',states[c.state]||'Unknown state'));
    if(c.version){card.append(el('p','Quote version '+c.version+' · '+c.scope),el('p',String(c.quantity)+' '+String(c.unit)));if(canApprove||role==='owner')card.append(el('p','Total including applicable taxes: '+money(c.total_cents)));}
+   if(c.itemized_pricing&&(role==='owner'||canApprove)){
+    const p=c.itemized_pricing;
+    const details=el('details');details.open=true;details.append(el('summary','Itemized quotation and terms'));
+    for(const l of p.lines||[])details.append(el('p',l.category+' · '+l.description+' · '+l.quantity_milli/1000+' '+l.unit+' × '+money(l.rate_cents)+' · '+(l.selected?money(l.gross_cents):'Optional, not included')+' · tax '+l.tax_bps/100+'%'));
+    details.append(el('p','Subtotal '+money(p.subtotal_cents)+' · tax '+money(p.tax_cents)+' · total '+money(p.total_cents)),el('p','Requested deposit '+money(p.deposit_cents)+' (not collected)'),el('p',p.terms));card.append(details);
+   }
    if(canApprove&&c.state==='awaiting_payer_approval'&&Number.isSafeInteger(c.version)&&Number.isSafeInteger(c.total_cents)){
     const consent=input('accept','checkbox');const confirm=label('I have reviewed this exact version and total.',consent);card.append(confirm);
     for(const [decision,title] of [['accept','Accept this quote'],['decline','Decline this quote']]){
@@ -207,7 +213,27 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
      card.append(handoff);
     }
    }
-   if(role==='owner'&&c.state!=='customer_accepted'){
+   if(role==='owner'&&c.state!=='customer_accepted'&&data.itemized_quote_enabled===true){
+    const q=el('form');q.className='yw602-form';q.append(el('h5','Itemized estimate · CAD'),el('p','Enter customer-facing rates and applicable tax per line. Optional lines are included only when selected. No payment is collected.'));
+    const scope=input('scope'),terms=el('textarea'),deposit=input('deposit','number'),rows=el('div');scope.minLength=8;scope.maxLength=1500;scope.value=c.scope||c.description;terms.required=true;terms.minLength=8;terms.maxLength=1000;deposit.min='0';deposit.max='100';deposit.step='0.01';deposit.value='0';
+    const addLine=(initial={})=>{
+     if(rows.children.length>=25)return;
+     const line=el('fieldset');line.className='yw602-form';line.append(el('legend','Quote line'));
+     const cat=select('category',['labour','material','equipment','disposal','subcontractor','extra'].map(x=>[x,x]));cat.value=initial.category||'labour';
+     const desc=input('line_description'),qty=input('line_quantity','number'),unit=input('line_unit'),rate=input('line_rate','number'),tax=input('line_tax','number'),optional=input('line_optional','checkbox',false),selected=input('line_selected','checkbox',false);
+     desc.maxLength=200;desc.minLength=2;desc.value=initial.description||'';qty.min='0.001';qty.max='999999.999';qty.step='0.001';qty.value=String((initial.quantity_milli||1000)/1000);unit.maxLength=32;unit.value=initial.unit||'hour';rate.min='0';rate.max='1000000';rate.step='0.01';rate.value=initial.rate_cents===undefined?'':String(initial.rate_cents/100);tax.min='0';tax.max='100';tax.step='0.01';tax.value=initial.tax_bps===undefined?'':String(initial.tax_bps/100);optional.checked=initial.optional===true;selected.checked=initial.selected!==false;
+     line.append(label('Category',cat),label('Description',desc),label('Quantity',qty),label('Unit',unit),label('Rate (CAD)',rate),label('Applicable tax (%)',tax),label('Optional extra',optional),label('Included in this quote',selected),button('Remove quote line',()=>{if(rows.children.length>1)line.remove();}));rows.append(line);
+    };
+    for(const l of c.itemized_pricing?.lines||[{}])addLine(l);
+    if(c.itemized_pricing){terms.value=c.itemized_pricing.terms;deposit.value=String(c.itemized_pricing.deposit_bps/100);}
+    const confirm=input('quote_confirm','checkbox',false),submit=el('button','Issue itemized quote version');submit.type='submit';
+    q.append(label('Proposed scope',scope),rows,button('Add quote line',()=>addLine()),label('Quote terms',terms),label('Requested deposit (%)',deposit),label('I confirm the rates, tax, terms and selected extras.',confirm),submit);
+    const scaled=(v,n)=>{if(v===''||!Number.isFinite(Number(v)))throw Error('Enter all required numeric values');return Math.round(Number(v)*n);};
+    q.addEventListener('submit',async e=>{e.preventDefault();if(!confirm.checked)return;let lines;try{lines=[...rows.children].map(l=>{const get=n=>l.querySelector('[name="'+n+'"]');return {category:get('category').value,description:get('line_description').value,quantity_milli:scaled(get('line_quantity').value,1000),unit:get('line_unit').value,rate_cents:scaled(get('line_rate').value,100),tax_bps:scaled(get('line_tax').value,100),optional:get('line_optional').checked,selected:get('line_selected').checked};});if(lines.some(l=>!l.optional&&!l.selected))throw Error('Required lines must be included');}catch(err){message.textContent=err.message;return;}
+     if(await mutate('quote_itemized',{request_id:c.id,expected_version:c.version??0,scope:scope.value,terms:terms.value,deposit_bps:scaled(deposit.value,100),lines,expires_at:new Date(Date.now()+7*86400000).toISOString(),confirmed:true},submit,'quote_issued'))await overview();
+    });card.append(q);
+   }
+   if(role==='owner'&&c.state!=='customer_accepted'&&data.itemized_quote_enabled!==true){
     const q=el('form');q.className='yw602-form';const scope=input('scope'),quantity=input('quantity','number'),unit=input('unit'),total=input('total','number');scope.minLength=8;scope.maxLength=1500;quantity.min='0.001';quantity.step='0.001';unit.maxLength=32;total.min='0';total.step='0.01';total.max='1000000';
     const submit=el('button','Issue new quote version');submit.type='submit';
     q.append(label('Proposed scope',scope),label('Quantity',quantity),label('Unit',unit),label('Total CAD including applicable taxes',total),submit);
