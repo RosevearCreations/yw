@@ -88,6 +88,11 @@ begin
  r:=public.ywi_602_property_portal('issue_triage',step);if r->>'replayed'<>'true' then raise exception 'duplicate status';end if;
  denied:=false;begin perform public.ywi_602_property_portal('issue_triage',step||jsonb_build_object('status','completed','operation_id',public.fixture_id(82),'expected_revision',2));exception when others then denied:=true;end;if not denied then raise exception 'illegal skip to completion';end if;
  perform public.ywi_602_property_portal('issue_triage',step||jsonb_build_object('status','scheduled','operation_id',public.fixture_id(83),'expected_revision',2));
+ denied:=false;begin perform public.ywi_602_property_portal('issue_triage',step||jsonb_build_object('status','in_progress','operation_id',public.fixture_id(84),'expected_revision',3));exception when others then denied:=true;end;if not denied then raise exception 'unstarted original work reported active';end if;
+ -- Disposable fixture only: simulate an independently recorded original work-order transition.
+ reset role;
+ update public.work_orders set status='in_progress' where id=work;
+ set local role authenticated;
  perform public.ywi_602_property_portal('issue_triage',step||jsonb_build_object('status','in_progress','operation_id',public.fixture_id(84),'expected_revision',3));
  denied:=false;begin perform public.ywi_602_property_portal('issue_triage',step||jsonb_build_object('status','completed','operation_id',public.fixture_id(85),'expected_revision',4));exception when others then denied:=true;end;if not denied then raise exception 'premature completion';end if;
  perform set_config('request.jwt.claim.sub','',true);set local role anon;
