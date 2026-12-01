@@ -128,6 +128,11 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
    layout.addEventListener('submit',async e=>{e.preventDefault();const z=zones.find(x=>x.id===zoneSelect.value);if(!z)return;const p=Object.fromEntries(fields.map(n=>[n.name,Number(n.value)]));if(!validRect(p)){message.textContent='Zone must fit inside the schematic.';return;}if(await mutate('layout',{zone_id:z.id,expected_revision:z.revision??0,...p},save,'layout_saved'))await overview();});
    body.append(layout);
   }
+  if(role==='owner'&&Array.isArray(data.crew_assignments)){
+   const section=el('section');section.append(el('h4','Original property crew assignments'),el('p','Read-only original schedule records. An active crew record is not field release, location tracking or verified attendance.'));
+   for(const a of data.crew_assignments.filter(x=>uuid(x.work_order_id)&&uuid(x.dispatch_id)))section.append(el('p',a.work_order_number+' · '+a.schedule_status+' · '+String(a.assignment_state).replaceAll('_',' ')+(a.scheduled_start?' · '+new Date(a.scheduled_start).toLocaleString():'')));
+   if(!data.crew_assignments.length)section.append(el('p','No current original crew assignment is recorded.'));body.append(section);
+  }
   if(role==='owner'&&Array.isArray(data.dispatch_routes)){
    const section=el('section');section.append(el('h4','Route and dispatch review'),el('p','Review existing appointments, territory, crew availability, equipment and capacity. Straight-line distances are not road distances or travel times. Approval changes only stop numbering; appointments, assignments and field release remain unchanged.'));
    const routes=data.dispatch_routes.filter(r=>uuid(r.id));
@@ -138,19 +143,19 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
     const local=new Date();date.value=local.getFullYear()+'-'+String(local.getMonth()+1).padStart(2,'0')+'-'+String(local.getDate()).padStart(2,'0');
     tz.value=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';tz.maxLength=80;
     const preview=el('button','Preview existing appointments');preview.type='submit';
-    const result=el('div');let seq=0;
-    const invalidate=()=>{seq++;result.replaceChildren();};for(const c of [route,date,tz])c.addEventListener('change',invalidate);
+    const result=el('div');let seq=0,resumeId=null;
+    const invalidate=()=>{seq++;result.replaceChildren();};for(const c of [route,date,tz])c.addEventListener('change',()=>{resumeId=null;invalidate();});
     form.append(label('Existing route',route),label('Service date',date),label('Service timezone',tz),preview);
     form.addEventListener('submit',async e=>{e.preventDefault();if(!uuid(route.value)||!date.value||!tz.value.trim())return;invalidate();const run=seq;
-     const params={route_id:route.value,service_date:date.value,timezone:tz.value.trim()};let receipt=null;
+     const params={route_id:route.value,service_date:date.value,timezone:tz.value.trim(),...(resumeId?{resume_review_id:resumeId}:{})};let receipt=null;
      if(!await mutate('dispatch_route_preview',params,preview,'dispatch_preview',r=>receipt=r)||seq!==run||!receipt)return;
      const snap=receipt.snapshot,hash=receipt.snapshot_sha256;if(!snap||!Array.isArray(snap.stops)||snap.route_id!==params.route_id||snap.service_date!==params.service_date||!/^[a-f0-9]{64}$/.test(hash||''))return;
      result.append(el('h5',snap.route_name+' · '+snap.service_date),el('p','Scheduled minutes including existing allowances: '+snap.scheduled_minutes_with_existing_allowance+' / '+(snap.capacity_minutes??'capacity not recorded')),el('p','Straight-line distance between saved sites: '+(snap.straight_line_km===null?'Unavailable':snap.straight_line_km+' km')+' · Road ETA unavailable'),el('p',snap.order_eligible?'Original order eligible for explicit review.':'HOLD · resolve original scheduling or resource checks.'));
      for(const stop of snap.stops){const row=el('article');row.className='yw602-change';row.append(el('strong',stop.proposed_order+'. '+stop.work_order_number+' · '+stop.site_name),el('p',new Date(stop.start).toLocaleString(undefined,{timeZone:params.timezone})+' – '+new Date(stop.end).toLocaleString(undefined,{timeZone:params.timezone})),el('p',['territory_ok','crew_ok','equipment_ok','conflict_free','appointment_clear'].map(k=>k.replaceAll('_',' ')+': '+(stop[k]===true?'verified':'HOLD')).join(' · ')));result.append(row);}
-     const review=crypto.randomUUID();let saved=false,operation=null,lastDecision=null;
+     const review=uuid(receipt.resumed_review_id)?receipt.resumed_review_id:crypto.randomUUID();let saved=uuid(receipt.resumed_review_id),operation=null,lastDecision=null;
      const confirm=input('dispatch_save_confirm','checkbox',false);
      const save=button('Save exact route review',async()=>{if(!confirm.checked||saved||seq!==run)return;if(await mutate('dispatch_route_save',{...params,review_id:review,snapshot_sha256:hash,confirmed:true},save,'dispatch_review_saved')&&seq===run){saved=true;save.disabled=true;controls.hidden=false;}});result.append(label('I confirm this exact original appointment plan.',confirm),save);
-     const controls=el('div');controls.hidden=true;controls.className='yw602-form';
+     const controls=el('div');controls.hidden=!saved;controls.className='yw602-form';if(saved){save.disabled=true;confirm.checked=true;}
      const decision=select('dispatch_decision',snap.order_eligible?[['approve_order','Apply reviewed stop numbering'],['reject','Reject plan']]:[['reject','Reject plan']]);
      const reason=input('dispatch_reason');reason.minLength=8;reason.maxLength=500;
      const agree=input('dispatch_decision_confirm','checkbox',false);
@@ -158,6 +163,9 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
       if(await mutate('dispatch_route_decide',{review_id:review,snapshot_sha256:hash,operation_id:operation,decision:decision.value,note:reason.value.trim(),confirmed:true},submit,'dispatch_review_decided'))await overview();
      });controls.append(label('Review decision',decision),label('Decision rationale',reason),label('I confirm the original appointments and resource assignments must not change.',agree),submit);result.append(controls);
     });section.append(form,result);
+    for(const r of (data.dispatch_reviews||[]).filter(r=>uuid(r.id)&&!r.decision&&routes.some(x=>x.id===r.route_id))){
+     const resume=button('Resume saved route review · '+r.service_date+' · '+r.id.slice(0,8),()=>{route.value=r.route_id;date.value=r.service_date;tz.value=r.timezone_name;resumeId=r.id;form.requestSubmit();});section.append(resume);
+    }
    }else section.append(el('p','No owner-linked original route with an authorized property and territory is available.'));
    for(const r of (data.dispatch_reviews||[]).filter(r=>uuid(r.id)))section.append(el('p','Saved review · '+r.service_date+' · '+(r.decision||'Awaiting decision')+(r.canonical_order_applied?' · original stop order updated':'')+' · '+r.id.slice(0,8)));
    body.append(section);

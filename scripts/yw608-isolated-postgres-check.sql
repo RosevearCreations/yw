@@ -123,9 +123,12 @@ begin
  h:=r->>'snapshot_sha256';save:=p||jsonb_build_object('review_id',public.fixture_id(155),'snapshot_sha256',h,'confirmed',true);
  r:=public.ywi_602_property_portal('dispatch_route_save',save);if r->>'replayed'<>'false' then raise exception 'save review';end if;
  r:=public.ywi_602_property_portal('dispatch_route_save',save);if r->>'replayed'<>'true' then raise exception 'review replay';end if;
+ r:=public.ywi_602_property_portal('dispatch_route_preview',p||jsonb_build_object('resume_review_id',public.fixture_id(155)));if r->>'resumed_review_id'<>public.fixture_id(155)::text or r->>'snapshot_sha256'<>h then raise exception 'saved review resume mismatch';end if;
+ r:=public.ywi_602_property_portal('overview',p);if jsonb_array_length(r->'crew_assignments')<>1 or r->'crew_assignments'->0->>'work_order_id'<>public.fixture_id(50)::text or r->'crew_assignments'->0->>'assignment_state'<>'active_original_crew_record' then raise exception 'owner scoped crew assignment readback';end if;
  decision:=save||jsonb_build_object('operation_id',public.fixture_id(156),'decision','approve_order','note','Preserve existing appointment times');
  reset role;update public.equipment_items set is_locked_out=true where id=1;set local role authenticated;
  r:=public.ywi_602_property_portal('dispatch_route_preview',p);if r->'snapshot'->>'order_eligible'<>'false' then raise exception 'locked equipment eligible';end if;
+ denied:=false;begin perform public.ywi_602_property_portal('dispatch_route_preview',p||jsonb_build_object('resume_review_id',public.fixture_id(155)));exception when others then denied:=true;end;if not denied then raise exception 'stale review resume';end if;
  denied:=false;begin perform public.ywi_602_property_portal('dispatch_route_decide',decision);exception when others then denied:=true;end;if not denied then raise exception 'stale resource approval';end if;
  reset role;update public.equipment_items set is_locked_out=false where id=1;update public.v_crew_dispatch_schedule set conflict_count=1 where id=public.fixture_id(154);set local role authenticated;
  r:=public.ywi_602_property_portal('dispatch_route_preview',p);if r->'snapshot'->>'order_eligible'<>'false' then raise exception 'resource conflict eligible';end if;
@@ -136,7 +139,7 @@ begin
  perform public.ywi_602_property_portal('grant',p||jsonb_build_object('user_id',cust,'access_role','resident','confirmed',true,'expires_at',now()+interval '2 days'));
  perform set_config('request.jwt.claim.sub','',true);set local role anon;
  denied:=false;begin perform public.ywi_602_customer_portal(code,'dispatch_route_preview',p);exception when insufficient_privilege then denied:=true;end;if not denied then raise exception 'customer dispatch access';end if;
- r:=public.ywi_602_customer_portal(code,'overview',p);if jsonb_array_length(r->'dispatch_routes')<>0 then raise exception 'customer dispatch roster leak';end if;
+ r:=public.ywi_602_customer_portal(code,'overview',p);if jsonb_array_length(r->'dispatch_routes')<>0 or jsonb_array_length(r->'crew_assignments')<>0 then raise exception 'customer dispatch roster leak';end if;
  set local role authenticated;perform set_config('request.jwt.claim.sub',public.fixture_id(1)::text,true);
  r:=public.ywi_602_property_portal('dispatch_route_decide',decision);if r->>'canonical_order_applied'<>'true' or r->>'dispatch_authorized'<>'false' then raise exception 'canonical order decision';end if;
  r:=public.ywi_602_property_portal('dispatch_route_decide',decision);if r->>'replayed'<>'true' then raise exception 'decision replay';end if;
