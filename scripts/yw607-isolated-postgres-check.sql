@@ -127,9 +127,9 @@ begin
  reset role;update public.ywi_602_customer_identities set revoked_at=now() where id=cust;set local role anon;
  denied:=false;begin perform public.ywi_602_customer_portal(code,'closeout_respond',answer);exception when insufficient_privilege then denied:=true;end;if not denied then raise exception 'revoked credential accepted';end if;
  reset role;update public.ywi_602_customer_identities set revoked_at=null where id=cust;
- update public.ywi_602_property_access set expires_at=now()-interval '1 second' where user_id=cust and site_id=public.fixture_id(20);set local role anon;
+ update public.ywi_602_property_access set approved_at=now()-interval '2 days', expires_at=now()-interval '1 second' where user_id=cust and site_id=public.fixture_id(20);set local role anon;
  denied:=false;begin perform public.ywi_602_customer_portal(code,'closeout_respond',answer);exception when insufficient_privilege then denied:=true;end;if not denied then raise exception 'expired property grant accepted';end if;
- reset role;update public.ywi_602_property_access set expires_at=now()+interval '3 days' where user_id=cust and site_id=public.fixture_id(20);
+ reset role;update public.ywi_602_property_access set approved_at=now(), expires_at=now()+interval '3 days' where user_id=cust and site_id=public.fixture_id(20);
  update public.ywi_607_closeout_offers set expires_at=now()-interval '1 second' where id=public.fixture_id(110);set local role anon;
  denied:=false;begin perform public.ywi_602_customer_portal(code,'closeout_respond',answer);exception when insufficient_privilege then denied:=true;end;if not denied then raise exception 'expired offer accepted';end if;
  reset role;update public.ywi_607_closeout_offers set expires_at=(offer->>'expires_at')::timestamptz where id=public.fixture_id(110);set local role anon;
