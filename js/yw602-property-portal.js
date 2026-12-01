@@ -139,20 +139,25 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
     const visible=issues.filter(i=>filter.value==='all'||i.zone_id===filter.value);
     for(const i of visible){
      const card=el('article');card.className='yw602-change';card.append(el('h5',zones.find(z=>z.id===i.zone_id)?.zone_name||'Authorized zone'),el('strong',stateLabel(i.status)+' · '+i.priority),el('p',i.kind.replaceAll('_',' ')+': '+i.description),el('p','Last reported update: '+new Date(i.updated_at).toLocaleString()));
-     const timeline=el('details');timeline.append(el('summary','Status history'));for(const e of i.timeline)timeline.append(el('p',stateLabel(e.status)+' · '+new Date(e.recorded_at).toLocaleString()+(e.note?' · '+e.note:'')));card.append(timeline);
+     const timeline=el('details');timeline.append(el('summary','Status history'));for(const e of i.timeline)timeline.append(el('p',(e.event_kind==='work_link'?'Existing work order linked':stateLabel(e.status))+' · '+new Date(e.recorded_at).toLocaleString()+(e.note?' · '+e.note:'')));card.append(timeline);
      const next={reported:'acknowledged',acknowledged:'scheduled',scheduled:'in_progress',in_progress:'completed',completed:'closed'}[i.status];
      const canMove=role==='owner'&&next&&(!['scheduled','in_progress','completed'].includes(next)||uuid(i.work_order_id));
      const canWithdraw=role!=='site_contact'&&i.own_report===true&&['reported','acknowledged'].includes(i.status);
-     if(canMove||canWithdraw){
+     const canLink=role==='owner'&&!uuid(i.work_order_id)&&['reported','acknowledged'].includes(i.status)&&jobs.some(w=>!['cancelled','void','completed'].includes(String(w.status).toLowerCase()));
+     if(canMove||canWithdraw||canLink){
       const reason=input('issue_reason');reason.minLength=8;reason.maxLength=500;
       card.append(label('Customer-safe status note',reason));
       let operation=null,prior=null;
-      const run=async(action,status,control)=>{
+      const run=async(action,status,control,workId)=>{
        if(reason.value.trim().length<8){message.textContent='Enter a customer-safe status reason.';return;}
-       const currentPayload={issue_id:i.id,expected_revision:i.revision,status,note:reason.value.trim(),confirmed:true};
+       const currentPayload={issue_id:i.id,expected_revision:i.revision,status,note:reason.value.trim(),confirmed:true,...(workId?{work_order_id:workId}:{})};
        const encoded=JSON.stringify(currentPayload);if(encoded!==prior){operation=crypto.randomUUID();prior=encoded;}
        if(await mutate(action,{...currentPayload,operation_id:operation},control,'issue_updated'))await overview();
       };
+      if(canLink){
+       const job=select('issue_link_job',jobs.filter(w=>!['cancelled','void','completed'].includes(String(w.status).toLowerCase())).map(w=>[w.id,w.work_order_number+' · '+w.status]));
+       const link=button('Link existing work order',()=>{if(uuid(job.value))run('issue_link',i.status,link,job.value);});card.append(label('Existing work order for office linkage',job),link);
+      }
       if(canMove){const b=button('Record '+stateLabel(next),()=>run('issue_triage',next,b));card.append(b);}
       if(canWithdraw){const b=button('Withdraw my report',()=>run('issue_withdraw','withdrawn',b));card.append(b);}
      }

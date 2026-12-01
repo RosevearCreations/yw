@@ -97,12 +97,19 @@ begin
  denied:=false;begin perform public.ywi_602_property_portal('issue_triage',step||jsonb_build_object('status','completed','operation_id',public.fixture_id(85),'expected_revision',4));exception when others then denied:=true;end;if not denied then raise exception 'premature completion';end if;
  perform set_config('request.jwt.claim.sub','',true);set local role anon;
  r:=public.ywi_602_customer_portal(code,'issue_report',fields||jsonb_build_object('issue_id',issue2,'operation_id',public.fixture_id(86),'work_order_id',null));if r->>'revision'<>'1' then raise exception 'no-job report';end if;
- r:=public.ywi_602_customer_portal(code,'issue_withdraw',step||jsonb_build_object('issue_id',issue2,'operation_id',public.fixture_id(87),'note','Issue resolved by reporter'));if r->>'revision'<>'2' then raise exception 'withdraw report';end if;
+ denied:=false;begin perform public.ywi_602_customer_portal(code,'issue_link',step||jsonb_build_object('issue_id',issue2,'work_order_id',work,'operation_id',public.fixture_id(88)));exception when insufficient_privilege then denied:=true;end;if not denied then raise exception 'customer linked work';end if;
+ set local role authenticated;perform set_config('request.jwt.claim.sub',public.fixture_id(1)::text,true);
+ denied:=false;begin perform public.ywi_602_property_portal('issue_link',step||jsonb_build_object('issue_id',issue2,'work_order_id',public.fixture_id(51),'operation_id',public.fixture_id(88)));exception when insufficient_privilege then denied:=true;end;if not denied then raise exception 'foreign work linkage';end if;
+ r:=public.ywi_602_property_portal('issue_link',step||jsonb_build_object('issue_id',issue2,'work_order_id',work,'operation_id',public.fixture_id(88)));if r->>'revision'<>'2' then raise exception 'link existing work';end if;
+ r:=public.ywi_602_property_portal('issue_link',step||jsonb_build_object('issue_id',issue2,'work_order_id',work,'operation_id',public.fixture_id(88)));if r->>'replayed'<>'true' then raise exception 'link replay';end if;
+ perform set_config('request.jwt.claim.sub','',true);set local role anon;
+ r:=public.ywi_602_customer_portal(code,'issue_report',fields||jsonb_build_object('issue_id',issue2,'operation_id',public.fixture_id(86),'work_order_id',null));if r->>'replayed'<>'true' then raise exception 'original report retry after linkage';end if;
+ r:=public.ywi_602_customer_portal(code,'issue_withdraw',step||jsonb_build_object('issue_id',issue2,'operation_id',public.fixture_id(87),'expected_revision',2,'note','Issue resolved by reporter'));if r->>'revision'<>'3' then raise exception 'withdraw report';end if;
  r:=public.ywi_602_customer_portal(code,'overview',p);if jsonb_array_length(r->'service_issues')<>2 then raise exception 'own report timeline';end if;
 end$test$;
 reset role;
 do $verify$begin
- if (select count(*) from public.ywi_606_service_issues)<>2 or (select count(*) from public.ywi_606_issue_events)<>6 or (select count(*) from public.change_orders)<>0 then raise exception 'unexpected issue effects';end if;
+ if (select count(*) from public.ywi_606_service_issues)<>2 or (select count(*) from public.ywi_606_issue_events)<>7 or (select count(*) from public.change_orders)<>0 then raise exception 'unexpected issue effects';end if;
  if has_table_privilege('anon','public.ywi_606_service_issues','SELECT,INSERT,UPDATE,DELETE') or has_table_privilege('authenticated','public.ywi_606_issue_events','SELECT,INSERT,UPDATE,DELETE') then raise exception 'private issue grants';end if;
 end$verify$;
 rollback;
