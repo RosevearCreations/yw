@@ -13,3 +13,25 @@ test('Build428 YW publishes the canonical telemetry path through Vercel',()=>{co
 test('Build430 YW binds a valid sweep challenge inside the signed v1.2 payload',async()=>{const {privateKey,publicKey}=generateKeyPairSync('ed25519');const env={ROSEVEAR_SYSOP_TELEMETRY_READ_TOKEN:'synthetic-token',ROSEVEAR_SYSOP_TELEMETRY_PRIVATE_KEY_PEM:privateKey.export({format:'pem',type:'pkcs8'}),VERCEL_GIT_COMMIT_SHA:'b'.repeat(40)};const challenge='c'.repeat(64);const req=new Request('https://yw.invalid'+SYSOP_TELEMETRY_PATH,{headers:{'x-rosevear-telemetry-token':'synthetic-token',[SYSOP_TELEMETRY_CHALLENGE_HEADER]:challenge}});const res=await handleSysopTelemetry({request:req,env,nowMs:1800000000000});assert.equal(res.status,200);const body=await res.json();assert.equal(body.payload.protocolVersion,'1.2');assert.equal(body.payload.challenge,challenge);assert.ok(verify(null,Buffer.from(canonical(body.payload)),publicKey,Buffer.from(body.signature,'hex')));});
 
 test('Build430 YW rejects malformed sweep challenges before signing',async()=>{const {privateKey}=generateKeyPairSync('ed25519');const env={ROSEVEAR_SYSOP_TELEMETRY_READ_TOKEN:'synthetic-token',ROSEVEAR_SYSOP_TELEMETRY_PRIVATE_KEY_PEM:privateKey.export({format:'pem',type:'pkcs8'}),VERCEL_GIT_COMMIT_SHA:'b'.repeat(40)};const req=new Request('https://yw.invalid'+SYSOP_TELEMETRY_PATH,{headers:{'x-rosevear-telemetry-token':'synthetic-token',[SYSOP_TELEMETRY_CHALLENGE_HEADER]:'bad'}});const res=await handleSysopTelemetry({request:req,env});assert.equal(res.status,400);const body=await res.json();assert.equal(body.state,'DENY_CHALLENGE');});
+
+import {buildIncomingTelemetryRequest} from '../api/internal/rosevear/sysop/telemetry/v1.js';
+
+test('P1: Vercel telemetry adapter preserves query and denies foreign tenant scope',async()=>{
+ const {privateKey}=generateKeyPairSync('ed25519');
+ const env={ROSEVEAR_SYSOP_TELEMETRY_READ_TOKEN:'test-only-token',
+  ROSEVEAR_SYSOP_TELEMETRY_PRIVATE_KEY_PEM:privateKey.export({format:'pem',type:'pkcs8'}),
+  VERCEL_GIT_COMMIT_SHA:'a'.repeat(40)};
+ const headers={'x-rosevear-telemetry-token':'test-only-token',
+  [SYSOP_TELEMETRY_CHALLENGE_HEADER]:'b'.repeat(64)};
+ const requested='/api/internal/rosevear/sysop/telemetry/v1?tenant_id=unauthorized-test-tenant';
+ const wrapped=buildIncomingTelemetryRequest({method:'GET',url:requested,headers});
+ assert.equal(new URL(wrapped.url).pathname,SYSOP_TELEMETRY_PATH);
+ assert.equal(new URL(wrapped.url).search,'?tenant_id=unauthorized-test-tenant');
+ const denied=await handleSysopTelemetry({request:wrapped,env});
+ assert.equal(denied.status,404);
+ assert.equal((await denied.json()).state,'DENY_SCOPE');
+ const legit=buildIncomingTelemetryRequest({method:'GET',url:'/api/internal/rosevear/sysop/telemetry/v1',headers});
+ const allowed=await handleSysopTelemetry({request:legit,env});
+ assert.equal(allowed.status,200);
+ assert.equal((await allowed.json()).payload.challenge,'b'.repeat(64));
+});
