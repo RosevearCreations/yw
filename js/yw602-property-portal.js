@@ -128,6 +128,40 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
    layout.addEventListener('submit',async e=>{e.preventDefault();const z=zones.find(x=>x.id===zoneSelect.value);if(!z)return;const p=Object.fromEntries(fields.map(n=>[n.name,Number(n.value)]));if(!validRect(p)){message.textContent='Zone must fit inside the schematic.';return;}if(await mutate('layout',{zone_id:z.id,expected_revision:z.revision??0,...p},save,'layout_saved'))await overview();});
    body.append(layout);
   }
+  if(role==='owner'&&Array.isArray(data.dispatch_routes)){
+   const section=el('section');section.append(el('h4','Route and dispatch review'),el('p','Review existing appointments, territory, crew availability, equipment and capacity. Straight-line distances are not road distances or travel times. Approval changes only stop numbering; appointments, assignments and field release remain unchanged.'));
+   const routes=data.dispatch_routes.filter(r=>uuid(r.id));
+   if(routes.length){
+    const form=el('form');form.className='yw602-form';
+    const route=select('dispatch_route',routes.map(r=>[r.id,r.name+' · '+r.territory_name]));
+    const date=input('dispatch_date','date'),tz=input('dispatch_timezone');
+    const local=new Date();date.value=local.getFullYear()+'-'+String(local.getMonth()+1).padStart(2,'0')+'-'+String(local.getDate()).padStart(2,'0');
+    tz.value=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';tz.maxLength=80;
+    const preview=el('button','Preview existing appointments');preview.type='submit';
+    const result=el('div');let seq=0;
+    const invalidate=()=>{seq++;result.replaceChildren();};for(const c of [route,date,tz])c.addEventListener('change',invalidate);
+    form.append(label('Existing route',route),label('Service date',date),label('Service timezone',tz),preview);
+    form.addEventListener('submit',async e=>{e.preventDefault();if(!uuid(route.value)||!date.value||!tz.value.trim())return;invalidate();const run=seq;
+     const params={route_id:route.value,service_date:date.value,timezone:tz.value.trim()};let receipt=null;
+     if(!await mutate('dispatch_route_preview',params,preview,'dispatch_preview',r=>receipt=r)||seq!==run||!receipt)return;
+     const snap=receipt.snapshot,hash=receipt.snapshot_sha256;if(!snap||!Array.isArray(snap.stops)||snap.route_id!==params.route_id||snap.service_date!==params.service_date||!/^[a-f0-9]{64}$/.test(hash||''))return;
+     result.append(el('h5',snap.route_name+' · '+snap.service_date),el('p','Scheduled minutes including existing allowances: '+snap.scheduled_minutes_with_existing_allowance+' / '+(snap.capacity_minutes??'capacity not recorded')),el('p','Straight-line distance between saved sites: '+(snap.straight_line_km===null?'Unavailable':snap.straight_line_km+' km')+' · Road ETA unavailable'),el('p',snap.order_eligible?'Original order eligible for explicit review.':'HOLD · resolve original scheduling or resource checks.'));
+     for(const stop of snap.stops){const row=el('article');row.className='yw602-change';row.append(el('strong',stop.proposed_order+'. '+stop.work_order_number+' · '+stop.site_name),el('p',new Date(stop.start).toLocaleString(undefined,{timeZone:params.timezone})+' – '+new Date(stop.end).toLocaleString(undefined,{timeZone:params.timezone})),el('p',['territory_ok','crew_ok','equipment_ok','conflict_free','appointment_clear'].map(k=>k.replaceAll('_',' ')+': '+(stop[k]===true?'verified':'HOLD')).join(' · ')));result.append(row);}
+     const review=crypto.randomUUID();let saved=false,operation=null,lastDecision=null;
+     const confirm=input('dispatch_save_confirm','checkbox',false);
+     const save=button('Save exact route review',async()=>{if(!confirm.checked||saved||seq!==run)return;if(await mutate('dispatch_route_save',{...params,review_id:review,snapshot_sha256:hash,confirmed:true},save,'dispatch_review_saved')&&seq===run){saved=true;save.disabled=true;controls.hidden=false;}});result.append(label('I confirm this exact original appointment plan.',confirm),save);
+     const controls=el('div');controls.hidden=true;controls.className='yw602-form';
+     const decision=select('dispatch_decision',snap.order_eligible?[['approve_order','Apply reviewed stop numbering'],['reject','Reject plan']]:[['reject','Reject plan']]);
+     const reason=input('dispatch_reason');reason.minLength=8;reason.maxLength=500;
+     const agree=input('dispatch_decision_confirm','checkbox',false);
+     const submit=button('Record route decision',async()=>{if(!saved||!agree.checked||!decision.value||reason.value.trim().length<8||seq!==run)return;const key=decision.value+'|'+reason.value.trim();if(key!==lastDecision){operation=crypto.randomUUID();lastDecision=key;}
+      if(await mutate('dispatch_route_decide',{review_id:review,snapshot_sha256:hash,operation_id:operation,decision:decision.value,note:reason.value.trim(),confirmed:true},submit,'dispatch_review_decided'))await overview();
+     });controls.append(label('Review decision',decision),label('Decision rationale',reason),label('I confirm the original appointments and resource assignments must not change.',agree),submit);result.append(controls);
+    });section.append(form,result);
+   }else section.append(el('p','No owner-linked original route with an authorized property and territory is available.'));
+   for(const r of (data.dispatch_reviews||[]).filter(r=>uuid(r.id)))section.append(el('p','Saved review · '+r.service_date+' · '+(r.decision||'Awaiting decision')+(r.canonical_order_applied?' · original stop order updated':'')+' · '+r.id.slice(0,8)));
+   body.append(section);
+  }
   if(data.closeout_reviews&&Array.isArray(data.closeout_reviews.offers)&&Array.isArray(data.closeout_reviews.candidates)){
    const closeouts=el('section');closeouts.append(el('h4','Customer completion review'),el('p','Review the exact approved work-order summary. Sign-off does not collect money, post an invoice, send a message or automatically release another job. Private photos are not available here.'));
    for(const o of data.closeout_reviews.offers.filter(x=>uuid(x.id)&&uuid(x.work_order_id)&&x.snapshot&&/^[a-f0-9]{64}$/.test(x.snapshot_sha256||''))){
