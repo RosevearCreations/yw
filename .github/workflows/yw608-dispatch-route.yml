@@ -64,7 +64,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npx playwright install --with-deps chromium
       - run: node --check js/yw602-workspace.js && node --check js/yw602-property-portal.js && node --check js/yw602-customer-entry.js
-      - run: npx playwright test --config=playwright.config.mjs tests/browser/yw602-property-portal.spec.mjs tests/browser/yw603-multi-property.spec.mjs tests/browser/yw604-service-wizard.spec.mjs tests/browser/yw605-itemized-quote.spec.mjs tests/browser/yw606-property-issues.spec.mjs tests/browser/yw607-closeout.spec.mjs
+      - run: npx playwright test --config=playwright.config.mjs tests/browser/yw602-property-portal.spec.mjs tests/browser/yw603-multi-property.spec.mjs tests/browser/yw604-service-wizard.spec.mjs tests/browser/yw605-itemized-quote.spec.mjs tests/browser/yw606-property-issues.spec.mjs tests/browser/yw607-closeout.spec.mjs tests/browser/yw608-dispatch-route.spec.mjs
       - run: npm run build:vercel
       - name: Verify dedicated private entry and exact thumbnail asset publication
         run: |
