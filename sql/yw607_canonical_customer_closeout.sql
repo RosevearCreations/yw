@@ -12,6 +12,7 @@ create table public.ywi_607_closeout_offers (
  expires_at timestamptz not null,created_at timestamptz not null default now(),revoked_at timestamptz,
  response_operation_id uuid,decision text check(decision in ('accept','dispute')),signer_name text,customer_note text,
  signoff_id uuid unique references public.work_order_customer_closeout_signoffs(id),responded_at timestamptz,
+ repeat_draft_id uuid unique references public.ywi_604_service_drafts(id),
  feedback_operation_id uuid,feedback_rating integer check(feedback_rating between 1 and 5),feedback_note text check(length(feedback_note)<=1000),feedback_at timestamptz,
  check((feedback_operation_id is null and feedback_rating is null and feedback_note is null and feedback_at is null) or (feedback_operation_id is not null and feedback_rating is not null and feedback_at is not null and decision is not null and signoff_id is not null)),
  check((decision is null and responded_at is null and signoff_id is null and response_operation_id is null) or
@@ -56,7 +57,7 @@ create function yw602_private.closeout_overview_607(p_actor uuid,p_customer_comp
 returns jsonb language sql stable security invoker set search_path='' as $overview$
  select jsonb_build_object(
  'offers',(select coalesce(jsonb_agg(to_jsonb(v)),'[]'::jsonb) from (
- select o.id,o.zone_id,o.work_order_id,o.snapshot,o.snapshot_sha256,o.expires_at,o.revoked_at,o.decision,o.customer_note,o.responded_at,o.signoff_id,o.feedback_rating,o.feedback_note,o.feedback_at,
+ select o.id,o.zone_id,o.work_order_id,o.snapshot,o.snapshot_sha256,o.expires_at,o.revoked_at,o.decision,o.customer_note,o.responded_at,o.signoff_id,o.feedback_rating,o.feedback_note,o.feedback_at,o.repeat_draft_id,
  case when p_role='owner' then o.customer_id else null end as customer_id,
  case when o.decision is not null then o.decision when o.revoked_at is not null then 'revoked' when o.expires_at<=now() then 'expired'
  when o.snapshot is distinct from yw602_private.closeout_snapshot_607(o.company_id,o.site_id,p_client,o.zone_id,o.work_order_id,o.closeout_package_id,o.quote_package_id) then 'stale'
@@ -80,7 +81,7 @@ revoke all on function yw602_private.closeout_overview_607(uuid,uuid,uuid,uuid,u
 
 create function yw602_private.closeout_action_607(p_actor uuid,p_customer_company uuid,p_company uuid,p_site uuid,p_client uuid,p_owner uuid,p_role text,p_action text,p_payload jsonb)
 returns jsonb language plpgsql security invoker set search_path='' as $action$
-declare o public.ywi_607_closeout_offers%rowtype;v_id uuid;v_work uuid;v_zone uuid;v_package uuid;v_quote uuid;v_customer uuid;v_exp timestamptz;v_snapshot jsonb;v_hash text;v_op uuid;v_decision text;v_name text;v_note text;v_signoff uuid;v_rating integer;
+declare o public.ywi_607_closeout_offers%rowtype;v_id uuid;v_work uuid;v_zone uuid;v_package uuid;v_quote uuid;v_customer uuid;v_exp timestamptz;v_snapshot jsonb;v_hash text;v_op uuid;v_decision text;v_name text;v_note text;v_signoff uuid;v_rating integer;v_draft uuid;v_result jsonb;
 begin
  if p_payload->>'confirmed' is distinct from 'true' then raise exception 'YW607 explicit confirmation required';end if;
  v_id:=(p_payload->>'offer_id')::uuid;
@@ -114,6 +115,22 @@ begin
   if o.revoked_at is not null then return jsonb_build_object('state','closeout_revoked','replayed',true);end if;
   update public.ywi_607_closeout_offers set revoked_at=now() where id=o.id;
   return jsonb_build_object('state','closeout_revoked','replayed',false);
+ end if;
+ if p_action='closeout_repeat_draft' then
+  if p_customer_company is distinct from p_company or p_role not in ('manager','property_owner') or o.customer_id<>p_actor or o.offered_by<>p_owner or o.signoff_id is null or o.decision is distinct from 'accept' or o.revoked_at is not null then raise exception 'YW607 current assigned customer and accepted closeout required' using errcode='42501';end if;
+  v_draft:=(p_payload->>'draft_id')::uuid;
+  if v_draft is null or p_payload->>'snapshot_sha256' is distinct from o.snapshot_sha256 then raise exception 'YW607 exact closeout and repeat draft identity required';end if;
+  if not exists(select 1 from public.work_order_customer_closeout_signoffs x where x.id=o.signoff_id and x.closeout_package_id=o.closeout_package_id and x.quote_package_id=o.quote_package_id and x.signoff_status='signed') then raise exception 'YW607 original accepted signoff required';end if;
+  if o.repeat_draft_id is not null then
+   if o.repeat_draft_id=v_draft and exists(select 1 from public.ywi_604_service_drafts d where d.id=v_draft and d.company_id=p_company and d.site_id=p_site and d.zone_id=o.zone_id and d.actor_id=p_actor and d.customer_actor) then return jsonb_build_object('state','repeat_draft_saved','draft_id',v_draft,'replayed',true,'billing_performed',false);end if;
+   raise exception 'YW607 repeat draft already linked';
+  end if;
+  -- Reuse the existing scoped wizard. Never copy the previous job ID, price, or accepted terms into a new commitment.
+  if exists(select 1 from public.ywi_604_service_drafts d where d.id=v_draft) then raise exception 'YW607 fresh draft reference required';end if;
+  v_result:=yw602_private.property_portal(p_actor,p_customer_company,'draft_save',jsonb_build_object('company_id',p_company,'site_id',p_site,'draft_id',v_draft,'expected_revision',0,'zone_id',o.zone_id,'mode','custom','quantity',1,'unit','visit','season','unspecified','description','Request a repeat visit for this property zone. Confirm new scope and dates before submitting.'));
+  if v_result->>'state' is distinct from 'draft_saved' then raise exception 'YW607 canonical repeat draft failed';end if;
+  update public.ywi_607_closeout_offers set repeat_draft_id=v_draft where id=o.id;
+  return jsonb_build_object('state','repeat_draft_saved','draft_id',v_draft,'replayed',false,'billing_performed',false);
  end if;
  if p_action='closeout_feedback' then
   if p_customer_company is distinct from p_company or p_role not in ('manager','property_owner') or o.customer_id<>p_actor or o.offered_by<>p_owner or o.signoff_id is null or o.responded_at is null or o.revoked_at is not null then raise exception 'YW607 current assigned customer and recorded closeout required' using errcode='42501';end if;
@@ -167,7 +184,7 @@ declare
  canonical public.change_orders%rowtype; handoff public.ywi_602_change_handoffs%rowtype;
 begin
  if actor is null then raise exception 'YW602 verified identity required' using errcode='42501';end if;
- if customer_company is not null and p_action not in ('list','overview','request','decide','draft_save','draft_submit','issue_report','issue_withdraw','closeout_respond','closeout_feedback') then raise exception 'YW602 customer action denied' using errcode='42501';end if;
+ if customer_company is not null and p_action not in ('list','overview','request','decide','draft_save','draft_submit','issue_report','issue_withdraw','closeout_respond','closeout_feedback','closeout_repeat_draft') then raise exception 'YW602 customer action denied' using errcode='42501';end if;
  if jsonb_typeof(p_payload) is distinct from 'object' or length(p_payload::text)>12000 then
  raise exception 'YW602 invalid request';end if;
  if p_action='list' then
@@ -207,7 +224,7 @@ begin
   can_approve:=actor_role in ('payer','manager','property_owner') and cap is not null and budget is not null;
   if can_approve then select coalesce(sum(qx.total_cents),0) into spent from public.ywi_602_change_decisions dx join public.ywi_602_change_quotes qx on qx.request_id=dx.request_id and qx.version=dx.version join public.ywi_602_property_changes rx on rx.id=dx.request_id where rx.company_id=company and rx.site_id=site and dx.decided_by=actor and dx.decision='accept';end if;
  end if;
- if p_action in ('closeout_offer','closeout_respond','closeout_revoke','closeout_feedback') then
+ if p_action in ('closeout_offer','closeout_respond','closeout_revoke','closeout_feedback','closeout_repeat_draft') then
   return yw602_private.closeout_action_607(actor,customer_company,company,site,client,owner_id,actor_role,p_action,p_payload);
  end if;
  if p_action='approval_limit' then
@@ -488,7 +505,7 @@ create or replace function public.ywi_602_customer_portal(p_access_code text,p_a
 returns jsonb language plpgsql security definer set search_path='' as $fn$
 declare customer uuid; tenant uuid; answer jsonb;
 begin
- if (select auth.uid()) is not null or p_access_code is null or p_access_code !~ '^[a-f0-9]{64}$' or p_action is null or p_action not in ('list','overview','request','decide','draft_save','draft_submit','issue_report','issue_withdraw','closeout_respond','closeout_feedback')
+ if (select auth.uid()) is not null or p_access_code is null or p_access_code !~ '^[a-f0-9]{64}$' or p_action is null or p_action not in ('list','overview','request','decide','draft_save','draft_submit','issue_report','issue_withdraw','closeout_respond','closeout_feedback','closeout_repeat_draft')
  then raise exception 'YW602 customer access denied' using errcode='42501';end if;
  select i.id,i.company_id into customer,tenant from public.ywi_602_customer_identities i join public.ywi_companies c on c.id=i.company_id and c.owner_user_id=i.issued_by
  where exists(select 1 from public.profiles p where p.id=i.issued_by and p.is_active=true) and i.token_hash=extensions.digest(p_access_code,'sha256') and i.revoked_at is null and i.expires_at>now();

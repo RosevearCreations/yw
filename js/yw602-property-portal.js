@@ -167,6 +167,12 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
    for(const o of data.closeout_reviews.offers.filter(x=>uuid(x.id)&&uuid(x.work_order_id)&&x.snapshot&&/^[a-f0-9]{64}$/.test(x.snapshot_sha256||''))){
     const c=el('article');c.className='yw602-change';c.append(el('h5',o.snapshot.work_order_number+' · '+(zones.find(z=>z.id===o.zone_id)?.zone_name||'Authorized zone')),el('p',o.snapshot.customer_summary),el('p','Review status: '+String(o.state).replaceAll('_',' ')),el('p','Review expires '+new Date(o.expires_at).toLocaleString()));
     if(o.decision)c.append(el('p','Recorded response: '+o.decision+(o.customer_note?' · '+o.customer_note:'')));
+    if(o.repeat_draft_id)c.append(el('p','Repeat visit draft saved — continue in the service request wizard below. No appointment or price has been agreed.'));
+    if(['manager','property_owner'].includes(role)&&o.decision==='accept'&&o.signoff_id&&!o.repeat_draft_id){
+     const confirm=input('closeout_repeat_confirm','checkbox',false),draftId=crypto.randomUUID();
+     const b=button('Start repeat visit draft',async()=>{if(!confirm.checked)return;if(await mutate('closeout_repeat_draft',{offer_id:o.id,draft_id:draftId,snapshot_sha256:o.snapshot_sha256,confirmed:true},b,'repeat_draft_saved'))await overview();});
+     c.append(label('Create a new draft only, with no booking or charge.',confirm),b);
+    }
     if(o.feedback_at)c.append(el('p','Private service feedback: '+o.feedback_rating+'/5'+(o.feedback_note?' · '+o.feedback_note:'')));
     if(['manager','property_owner'].includes(role)&&o.decision&&o.signoff_id&&!o.feedback_at){
      const form=el('form');form.className='yw602-form';

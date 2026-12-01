@@ -148,12 +148,19 @@ begin
  r:=public.ywi_602_customer_portal(code,'closeout_feedback',answer);if r->>'replayed'<>'true' then raise exception 'feedback replay';end if;
  denied:=false;begin perform public.ywi_602_customer_portal(code,'closeout_feedback',answer||jsonb_build_object('rating',1));exception when others then denied:=true;end;if not denied then raise exception 'feedback rewrite';end if;
  r:=public.ywi_602_customer_portal(code,'overview',p);if not exists(select 1 from jsonb_array_elements(r->'closeout_reviews'->'offers') x where x->>'id'=public.fixture_id(110)::text and x->>'feedback_rating'='4') then raise exception 'feedback readback missing';end if;
+ answer:=p||jsonb_build_object('offer_id',public.fixture_id(110),'draft_id',public.fixture_id(123),'snapshot_sha256',h,'confirmed',true);
+ denied:=false;begin perform public.ywi_602_customer_portal(other_code,'closeout_repeat_draft',answer);exception when insufficient_privilege then denied:=true;end;if not denied then raise exception 'foreign customer repeat draft';end if;
+ denied:=false;begin perform public.ywi_602_customer_portal(code,'closeout_repeat_draft',answer||jsonb_build_object('offer_id',public.fixture_id(111),'snapshot_sha256',h2));exception when insufficient_privilege then denied:=true;end;if not denied then raise exception 'disputed closeout repeat draft';end if;
+ r:=public.ywi_602_customer_portal(code,'closeout_repeat_draft',answer);if r->>'state'<>'repeat_draft_saved' or r->>'replayed'<>'false' then raise exception 'repeat draft not recorded';end if;
+ r:=public.ywi_602_customer_portal(code,'closeout_repeat_draft',answer);if r->>'replayed'<>'true' then raise exception 'repeat draft replay';end if;
+ denied:=false;begin perform public.ywi_602_customer_portal(code,'closeout_repeat_draft',answer||jsonb_build_object('draft_id',public.fixture_id(124)));exception when others then denied:=true;end;if not denied then raise exception 'duplicate repeat draft';end if;
 end$test$;
 reset role;
 do $verify$begin
  if (select count(*) from public.work_order_customer_closeout_signoffs)<>2 or (select count(*) from public.ywi_607_closeout_offers where signoff_id is not null)<>2 then raise exception 'canonical signoff duplication';end if;
  if not exists(select 1 from public.work_order_closeout_packages where id=public.fixture_id(94) and customer_signoff_status='signed' and closeout_status='approved' and invoice_readiness_status='waiting_customer_signoff' and review_request_status='waiting_signoff') then raise exception 'unexpected signed closeout effects';end if;
  if not exists(select 1 from public.work_order_closeout_packages where id=public.fixture_id(95) and customer_signoff_status='declined' and closeout_status='rework_required' and invoice_readiness_status='blocked') then raise exception 'dispute not routed';end if;
+ if (select count(*) from public.ywi_604_service_drafts where id=public.fixture_id(123) and work_order_id is null and request_id is null and submitted_at is null and revision=1 and zone_id=public.fixture_id(40))<>1 or (select count(*) from public.ywi_607_closeout_offers where repeat_draft_id is not null)<>1 then raise exception 'repeat draft linkage or unintended commitment';end if;
  if (select count(*) from public.ywi_607_closeout_offers where feedback_at is not null and feedback_rating=4)<>1 then raise exception 'private feedback duplication';end if;
  if exists(select 1 from public.work_order_review_requests where request_status='queued') then raise exception 'review notification queued';end if;
  if has_table_privilege('anon','public.ywi_607_closeout_offers','SELECT,INSERT,UPDATE,DELETE') or has_table_privilege('authenticated','public.ywi_607_closeout_offers','SELECT,INSERT,UPDATE,DELETE') or has_table_privilege('service_role','public.ywi_607_closeout_offers','INSERT,UPDATE,DELETE') then raise exception 'private offer grants';end if;
