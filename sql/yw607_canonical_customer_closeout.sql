@@ -26,7 +26,7 @@ returns jsonb language sql stable security invoker set search_path='' as $snap$
  'closeout_package_id',cp.id,'quote_package_id',qp.id,'estimate_id',e.id,'customer_summary',cp.customer_summary,
  'approved_at',cp.approved_at,'package_revision',cp.updated_at,'quote_render_version',qp.render_version,
  'quote_accepted_at',qp.accepted_at,'quote_revision',qp.updated_at,'work_revision',w.updated_at,
- 'estimate_revision',e.updated_at,'quoted_total',e.total_amount,
+ 'estimate_revision',e.updated_at,
  'qc_run_id',qc.id,'qc_revision',qc.updated_at,'session_id',sess.id,'session_revision',sess.updated_at)
  from public.work_orders w
  join public.work_order_closeout_packages cp on cp.work_order_id=w.id and cp.id=p_package

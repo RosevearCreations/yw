@@ -128,6 +128,52 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
    layout.addEventListener('submit',async e=>{e.preventDefault();const z=zones.find(x=>x.id===zoneSelect.value);if(!z)return;const p=Object.fromEntries(fields.map(n=>[n.name,Number(n.value)]));if(!validRect(p)){message.textContent='Zone must fit inside the schematic.';return;}if(await mutate('layout',{zone_id:z.id,expected_revision:z.revision??0,...p},save,'layout_saved'))await overview();});
    body.append(layout);
   }
+  if(data.closeout_reviews&&Array.isArray(data.closeout_reviews.offers)&&Array.isArray(data.closeout_reviews.candidates)){
+   const closeouts=el('section');closeouts.append(el('h4','Customer completion review'),el('p','Review the exact approved work-order summary. Sign-off does not collect money, post an invoice, send a message or automatically release another job. Private photos are not available here.'));
+   for(const o of data.closeout_reviews.offers.filter(x=>uuid(x.id)&&uuid(x.work_order_id)&&x.snapshot&&/^[a-f0-9]{64}$/.test(x.snapshot_sha256||''))){
+    const c=el('article');c.className='yw602-change';c.append(el('h5',o.snapshot.work_order_number+' · '+(zones.find(z=>z.id===o.zone_id)?.zone_name||'Authorized zone')),el('p',o.snapshot.customer_summary),el('p','Review status: '+String(o.state).replaceAll('_',' ')),el('p','Review expires '+new Date(o.expires_at).toLocaleString()));
+    if(o.decision)c.append(el('p','Recorded response: '+o.decision+(o.customer_note?' · '+o.customer_note:'')));
+    if(role==='owner'&&!o.decision&&!o.revoked_at){
+     const b=button('Withdraw unanswered closeout offer',async()=>{if(await mutate('closeout_revoke',{offer_id:o.id,confirmed:true},b,'closeout_revoked'))await overview();});c.append(b);
+    }
+    if(['manager','property_owner'].includes(role)&&o.state==='awaiting_customer'){
+     const form=el('form');form.className='yw602-form';
+     const name=input('closeout_signer');name.minLength=2;name.maxLength=120;
+     const decision=select('closeout_decision',[['accept','Accept completed work'],['dispute','Dispute completion / request rework']]);
+     const note=el('textarea');note.name='closeout_note';note.maxLength=1000;
+     const confirm=input('closeout_confirm','checkbox',false);
+     const submit=el('button','Record my completion decision');submit.type='submit';
+     let op=null,last=null;
+     form.append(label('Your signing name',name),label('Completion decision',decision),label('Comments (required for dispute)',note),label('I am the assigned customer and confirm this exact completion review.',confirm),submit);
+     form.addEventListener('submit',async e=>{e.preventDefault();if(!confirm.checked)return;if(decision.value==='dispute'&&note.value.trim().length<8){message.textContent='Please describe the disputed work.';return;}
+      const payload={offer_id:o.id,snapshot_sha256:o.snapshot_sha256,decision:decision.value,signer_name:name.value.trim(),note:note.value.trim(),confirmed:true};
+      const key=JSON.stringify(payload);if(key!==last){op=crypto.randomUUID();last=key;}
+      if(await mutate('closeout_respond',{...payload,operation_id:op},submit,'closeout_responded'))await overview();
+     });c.append(form);
+    }
+    closeouts.append(c);
+   }
+   if(!data.closeout_reviews.offers.length)closeouts.append(el('p','No authorized completion reviews are available.'));
+   if(role==='owner'){
+    const candidates=data.closeout_reviews.candidates.filter(x=>uuid(x.work_order_id)&&uuid(x.zone_id)&&uuid(x.closeout_package_id)&&uuid(x.quote_package_id));
+    const recipients=(data.customers||[]).filter(x=>uuid(x.id)&&['manager','property_owner'].includes(x.access_role)&&!x.revoked_at&&!x.property_revoked_at&&Date.parse(x.expires_at)>Date.now()+60000&&Date.parse(x.property_expires_at)>Date.now()+60000);
+    if(candidates.length&&recipients.length){
+     const form=el('form');form.className='yw602-form';form.append(el('h5','Assign an approved completion review'));
+     const choose=select('closeout_candidate',candidates.map((x,i)=>[String(i),x.work_order_number+' · '+x.zone_name+' · accepted quote '+x.quote_package_id.slice(0,8)]));
+     const person=select('closeout_customer',recipients.map(x=>[x.id,x.label+' · '+x.access_role]));
+     const days=input('closeout_days','number');days.min='1';days.max='7';days.step='1';days.value='1';
+     const confirm=input('closeout_offer_confirm','checkbox',false),submit=el('button','Offer completion review');submit.type='submit';
+     let last=null,offer=null,expiry=null;
+     form.append(label('Approved original closeout',choose),label('Assigned customer',person),label('Maximum review days',days),label('I authorize only this customer to review this exact completed work.',confirm),submit);
+     form.addEventListener('submit',async e=>{e.preventDefault();if(!confirm.checked||choose.value==='')return;const x=candidates[Number(choose.value)],u=recipients.find(y=>y.id===person.value);if(!x||!u)return;
+      const key=JSON.stringify([x.closeout_package_id,x.zone_id,x.quote_package_id,u.id,days.value]);
+      if(last!==key){last=key;offer=crypto.randomUUID();expiry=new Date(Math.min(Date.now()+Number(days.value)*86400000,Date.parse(u.expires_at),Date.parse(u.property_expires_at))-1000).toISOString();}
+      if(await mutate('closeout_offer',{offer_id:offer,work_order_id:x.work_order_id,zone_id:x.zone_id,closeout_package_id:x.closeout_package_id,quote_package_id:x.quote_package_id,customer_id:u.id,expires_at:expiry,confirmed:true},submit,'closeout_offered'))await overview();
+     });closeouts.append(form);
+    }else closeouts.append(el('p','An approved original closeout, completed work, accepted estimate, current quality control and explicitly authorized customer are required.'));
+   }
+   body.append(closeouts);
+  }
   if(Array.isArray(data.service_issues)){
    const issues=data.service_issues.filter(i=>uuid(i.id)&&uuid(i.zone_id)&&Number.isInteger(i.revision)&&Array.isArray(i.timeline));
    const area=el('section');area.append(el('h4','Property monitoring & service issues'),el('p','Reported issues and office acknowledgements are not automatic dispatch, charges or verified live GPS. Attachments are not enabled.'));
