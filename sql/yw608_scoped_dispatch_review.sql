@@ -356,12 +356,12 @@ begin
   return jsonb_build_object('state','property_overview','itemized_quote_enabled',true,'company_id',company,'site_id',site,'access_role',actor_role,'can_approve',can_approve,'per_quote_cents',cap,'approval_budget_cents',budget,'approval_remaining_cents',case when can_approve then greatest(0,budget-spent) else null end,'zones',result,
   'dispatch_routes',case when actor_role='owner' then yw602_private.dispatch_routes_608(company,site,client,actor) else '[]'::jsonb end,
   'crew_assignments',case when actor_role='owner' then (select coalesce(jsonb_agg(to_jsonb(crew_assignment_608)),'[]'::jsonb) from (
-   select w.id as work_order_id,w.work_order_number,d.id as dispatch_id,d.schedule_status,d.scheduled_start,d.scheduled_end,d.workability_state,
+   select w.id as work_order_id,w.work_order_number,assigned_dispatch_608.id as dispatch_id,assigned_dispatch_608.schedule_status,assigned_dispatch_608.scheduled_start,assigned_dispatch_608.scheduled_end,assigned_dispatch_608.workability_state,
     case when c.id is not null and c.crew_status='active' then 'active_original_crew_record' else 'unverified_assignment' end as assignment_state
-   from public.work_orders w join public.dispatch_schedule_items d on d.work_order_id=w.id and (d.client_site_id is null or d.client_site_id=w.client_site_id)
-   left join public.crews c on c.id=d.crew_id
-   where w.company_id=company and w.client_site_id=site and w.client_id=client and d.schedule_status not in ('cancelled','superseded')
-   order by d.scheduled_start desc nulls last,d.id limit 100) crew_assignment_608) else '[]'::jsonb end,
+   from public.work_orders w join public.dispatch_schedule_items assigned_dispatch_608 on assigned_dispatch_608.work_order_id=w.id and (assigned_dispatch_608.client_site_id is null or assigned_dispatch_608.client_site_id=w.client_site_id)
+   left join public.crews c on c.id=assigned_dispatch_608.crew_id
+   where w.company_id=company and w.client_site_id=site and w.client_id=client and assigned_dispatch_608.schedule_status not in ('cancelled','superseded')
+   order by assigned_dispatch_608.scheduled_start desc nulls last,assigned_dispatch_608.id limit 100) crew_assignment_608) else '[]'::jsonb end,
   'dispatch_reviews',case when actor_role='owner' then (select coalesce(jsonb_agg(to_jsonb(review_row_608)),'[]'::jsonb) from (select r.id,r.route_id,r.service_date,r.timezone_name,r.snapshot_sha256,r.decision,r.canonical_order_applied from public.ywi_608_dispatch_reviews r where r.company_id=company and r.anchor_site_id=site and r.owner_id=actor order by r.created_at desc limit 60) review_row_608) else '[]'::jsonb end,
   'closeout_reviews',yw602_private.closeout_overview_607(actor,customer_company,company,site,client,actor_role),
   'invoice_refs',yw602_private.invoice_refs_607(company,site,client,actor_role),
