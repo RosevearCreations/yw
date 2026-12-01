@@ -78,8 +78,10 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
    const b=button(z.zone_name,()=>{zoneSelect.value=z.id;zoneSelect.dispatchEvent(new Event('change'));});
    const related=changes.filter(c=>c.zone_id===z.id);
    b.className='yw602-zone';b.style.left=z.x/100+'%';b.style.top=z.y/100+'%';b.style.width=z.w/100+'%';b.style.height=z.h/100+'%';
-   b.setAttribute('aria-label',z.zone_name+' · '+related.length+' change request(s)');
-   b.dataset.state=related.some(c=>c.state==='awaiting_payer_approval')?'approval':related.some(c=>c.state==='requested')?'issue':'neutral';
+   const issueRows=Array.isArray(data.service_issues)?data.service_issues.filter(i=>i.zone_id===z.id&&!['closed','withdrawn'].includes(i.status)):[];
+   b.setAttribute('aria-label',z.zone_name+' · '+related.length+' change request(s) · '+issueRows.length+' open service issue(s)');
+   if(issueRows.length)b.append(el('small',' · '+issueRows.length+' issue'+(issueRows.length===1?'':'s')));
+   b.dataset.state=issueRows.length?'issue':related.some(c=>c.state==='awaiting_payer_approval')?'approval':related.some(c=>c.state==='requested')?'issue':'neutral';
    map.append(b);
   }
   if(map.childElementCount)body.append(map);else body.append(el('p','No map geometry has been published for this property.'));
@@ -125,6 +127,185 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
    zoneSelect.addEventListener('change',()=>{const z=zones.find(x=>x.id===zoneSelect.value);fields.forEach(n=>n.value=z&&validRect(z)?z[n.name]:'');});
    layout.addEventListener('submit',async e=>{e.preventDefault();const z=zones.find(x=>x.id===zoneSelect.value);if(!z)return;const p=Object.fromEntries(fields.map(n=>[n.name,Number(n.value)]));if(!validRect(p)){message.textContent='Zone must fit inside the schematic.';return;}if(await mutate('layout',{zone_id:z.id,expected_revision:z.revision??0,...p},save,'layout_saved'))await overview();});
    body.append(layout);
+  }
+  if(role==='owner'&&Array.isArray(data.crew_assignments)){
+   const section=el('section');section.append(el('h4','Original property crew assignments'),el('p','Read-only original schedule records. An active crew record is not field release, location tracking or verified attendance.'));
+   for(const a of data.crew_assignments.filter(x=>uuid(x.work_order_id)&&uuid(x.dispatch_id)))section.append(el('p',a.work_order_number+' · '+a.schedule_status+' · '+String(a.assignment_state).replaceAll('_',' ')+(a.scheduled_start?' · '+new Date(a.scheduled_start).toLocaleString():'')));
+   if(!data.crew_assignments.length)section.append(el('p','No current original crew assignment is recorded.'));body.append(section);
+  }
+  if(role==='owner'&&Array.isArray(data.dispatch_routes)){
+   const section=el('section');section.append(el('h4','Route and dispatch review'),el('p','Review existing appointments, territory, crew availability, equipment and capacity. Straight-line distances are not road distances or travel times. Approval changes only stop numbering; appointments, assignments and field release remain unchanged.'));
+   const routes=data.dispatch_routes.filter(r=>uuid(r.id));
+   if(routes.length){
+    const form=el('form');form.className='yw602-form';
+    const route=select('dispatch_route',routes.map(r=>[r.id,r.name+' · '+r.territory_name]));
+    const date=input('dispatch_date','date'),tz=input('dispatch_timezone');
+    const local=new Date();date.value=local.getFullYear()+'-'+String(local.getMonth()+1).padStart(2,'0')+'-'+String(local.getDate()).padStart(2,'0');
+    tz.value=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';tz.maxLength=80;
+    const preview=el('button','Preview existing appointments');preview.type='submit';
+    const result=el('div');let seq=0,resumeId=null;
+    const invalidate=()=>{seq++;result.replaceChildren();};for(const c of [route,date,tz])c.addEventListener('change',()=>{resumeId=null;invalidate();});
+    form.append(label('Existing route',route),label('Service date',date),label('Service timezone',tz),preview);
+    form.addEventListener('submit',async e=>{e.preventDefault();if(!uuid(route.value)||!date.value||!tz.value.trim())return;invalidate();const run=seq;
+     const params={route_id:route.value,service_date:date.value,timezone:tz.value.trim(),...(resumeId?{resume_review_id:resumeId}:{})};let receipt=null;
+     if(!await mutate('dispatch_route_preview',params,preview,'dispatch_preview',r=>receipt=r)||seq!==run||!receipt)return;
+     const snap=receipt.snapshot,hash=receipt.snapshot_sha256;if(!snap||!Array.isArray(snap.stops)||snap.route_id!==params.route_id||snap.service_date!==params.service_date||!/^[a-f0-9]{64}$/.test(hash||''))return;
+     result.append(el('h5',snap.route_name+' · '+snap.service_date),el('p','Scheduled minutes including existing allowances: '+snap.scheduled_minutes_with_existing_allowance+' / '+(snap.capacity_minutes??'capacity not recorded')),el('p','Straight-line distance between saved sites: '+(snap.straight_line_km===null?'Unavailable':snap.straight_line_km+' km')+' · Road ETA unavailable'),el('p',snap.order_eligible?'Original order eligible for explicit review.':'HOLD · resolve original scheduling or resource checks.'));
+     for(const stop of snap.stops){const row=el('article');row.className='yw602-change';row.append(el('strong',stop.proposed_order+'. '+stop.work_order_number+' · '+stop.site_name),el('p',new Date(stop.start).toLocaleString(undefined,{timeZone:params.timezone})+' – '+new Date(stop.end).toLocaleString(undefined,{timeZone:params.timezone})),el('p',['territory_ok','crew_ok','equipment_ok','conflict_free','appointment_clear'].map(k=>k.replaceAll('_',' ')+': '+(stop[k]===true?'verified':'HOLD')).join(' · ')));result.append(row);}
+     const review=uuid(receipt.resumed_review_id)?receipt.resumed_review_id:crypto.randomUUID();let saved=uuid(receipt.resumed_review_id),operation=null,lastDecision=null;
+     const confirm=input('dispatch_save_confirm','checkbox',false);
+     const save=button('Save exact route review',async()=>{if(!confirm.checked||saved||seq!==run)return;if(await mutate('dispatch_route_save',{...params,review_id:review,snapshot_sha256:hash,confirmed:true},save,'dispatch_review_saved')&&seq===run){saved=true;save.disabled=true;controls.hidden=false;}});result.append(label('I confirm this exact original appointment plan.',confirm),save);
+     const controls=el('div');controls.hidden=!saved;controls.className='yw602-form';if(saved){save.disabled=true;confirm.checked=true;}
+     const decision=select('dispatch_decision',snap.order_eligible?[['approve_order','Apply reviewed stop numbering'],['reject','Reject plan']]:[['reject','Reject plan']]);
+     const reason=input('dispatch_reason');reason.minLength=8;reason.maxLength=500;
+     const agree=input('dispatch_decision_confirm','checkbox',false);
+     const submit=button('Record route decision',async()=>{if(!saved||!agree.checked||!decision.value||reason.value.trim().length<8||seq!==run)return;const key=decision.value+'|'+reason.value.trim();if(key!==lastDecision){operation=crypto.randomUUID();lastDecision=key;}
+      if(await mutate('dispatch_route_decide',{review_id:review,snapshot_sha256:hash,operation_id:operation,decision:decision.value,note:reason.value.trim(),confirmed:true},submit,'dispatch_review_decided'))await overview();
+     });controls.append(label('Review decision',decision),label('Decision rationale',reason),label('I confirm the original appointments and resource assignments must not change.',agree),submit);result.append(controls);
+    });section.append(form,result);
+    for(const r of (data.dispatch_reviews||[]).filter(r=>uuid(r.id)&&!r.decision&&routes.some(x=>x.id===r.route_id))){
+     const resume=button('Resume saved route review · '+r.service_date+' · '+r.id.slice(0,8),()=>{route.value=r.route_id;date.value=r.service_date;tz.value=r.timezone_name;resumeId=r.id;form.requestSubmit();});section.append(resume);
+    }
+   }else section.append(el('p','No owner-linked original route with an authorized property and territory is available.'));
+   for(const r of (data.dispatch_reviews||[]).filter(r=>uuid(r.id)))section.append(el('p','Saved review · '+r.service_date+' · '+(r.decision||'Awaiting decision')+(r.canonical_order_applied?' · original stop order updated':'')+' · '+r.id.slice(0,8)));
+   body.append(section);
+  }
+  if(['owner','payer'].includes(role)&&Array.isArray(data.original_scope_refs)){
+   const section=el('section');section.append(el('h4','Original estimate and applied extras'),el('p','Existing job-linked estimate references and separately authorized, applied extras only. Accepted quote totals are not posted invoice totals.'));
+   for(const r of data.original_scope_refs.filter(x=>uuid(x.work_order_id)&&uuid(x.estimate_id)&&Array.isArray(x.applied_extras))){
+    const c=el('article');c.className='yw602-change';c.append(el('h5',r.work_order_number+' · '+(r.estimate_number||'Original estimate reference')));
+    for(const x of r.applied_extras)c.append(el('p',x.change_order_number+' · '+x.accepted_scope+' · accepted gross CAD $'+(Number(x.accepted_gross_cents)/100).toFixed(2)));
+    if(!r.applied_extras.length)c.append(el('p','No independently authorized and applied extra is recorded.'));section.append(c);
+   }
+   if(!data.original_scope_refs.length)section.append(el('p','No current original estimate-to-job link is available.'));
+   body.append(section);
+  }
+  if(['owner','payer'].includes(role)&&Array.isArray(data.invoice_refs)){
+   const section=el('section');section.append(el('h4','Original issued invoice references'),el('p','Read-only references from reconciled Finance records. No payment, posting or invoice generation is performed here.'));
+   for(const i of data.invoice_refs.filter(x=>uuid(x.invoice_id)&&uuid(x.work_order_id)))section.append(el('p',i.invoice_number+' · '+i.work_order_number+' · '+i.invoice_status));
+   if(!data.invoice_refs.length)section.append(el('p','No independently reconciled issued invoice reference is available for this property.'));
+   body.append(section);
+  }
+  if(data.closeout_reviews&&Array.isArray(data.closeout_reviews.offers)&&Array.isArray(data.closeout_reviews.candidates)){
+   const closeouts=el('section');closeouts.append(el('h4','Customer completion review'),el('p','Review the exact approved work-order summary. Sign-off does not collect money, post an invoice, send a message or automatically release another job. Private photos are not available here.'));
+   for(const o of data.closeout_reviews.offers.filter(x=>uuid(x.id)&&uuid(x.work_order_id)&&x.snapshot&&/^[a-f0-9]{64}$/.test(x.snapshot_sha256||''))){
+    const c=el('article');c.className='yw602-change';c.append(el('h5',o.snapshot.work_order_number+' · '+(zones.find(z=>z.id===o.zone_id)?.zone_name||'Authorized zone')),el('p',o.snapshot.customer_summary),el('p','Review status: '+String(o.state).replaceAll('_',' ')),el('p','Review expires '+new Date(o.expires_at).toLocaleString()));
+    if(o.decision)c.append(el('p','Recorded response: '+o.decision+(o.customer_note?' · '+o.customer_note:'')));
+    if(o.repeat_draft_id)c.append(el('p','Repeat visit draft saved — continue in the service request wizard below. No appointment or price has been agreed.'));
+    if(['manager','property_owner'].includes(role)&&o.decision==='accept'&&o.signoff_id&&!o.repeat_draft_id){
+     const confirm=input('closeout_repeat_confirm','checkbox',false),draftId=crypto.randomUUID();
+     const b=button('Start repeat visit draft',async()=>{if(!confirm.checked)return;if(await mutate('closeout_repeat_draft',{offer_id:o.id,draft_id:draftId,snapshot_sha256:o.snapshot_sha256,confirmed:true},b,'repeat_draft_saved'))await overview();});
+     c.append(label('Create a new draft only, with no booking or charge.',confirm),b);
+    }
+    if(o.feedback_at)c.append(el('p','Private service feedback: '+o.feedback_rating+'/5'+(o.feedback_note?' · '+o.feedback_note:'')));
+    if(['manager','property_owner'].includes(role)&&o.decision&&o.signoff_id&&!o.feedback_at){
+     const form=el('form');form.className='yw602-form';
+     const rating=select('closeout_feedback_rating',[1,2,3,4,5].map(n=>[String(n),n+' / 5']));
+     const note=el('textarea');note.name='closeout_feedback_note';note.maxLength=1000;
+     const confirm=input('closeout_feedback_confirm','checkbox',false),submit=el('button','Save private service feedback');submit.type='submit';
+     let operation=null,previous=null;
+     form.append(label('Service satisfaction',rating),label('Private comments (optional)',note),label('I confirm this feedback is for the service company, not a public review.',confirm),submit);
+     form.addEventListener('submit',async e=>{e.preventDefault();if(!confirm.checked||!rating.value)return;const payload={offer_id:o.id,snapshot_sha256:o.snapshot_sha256,rating:Number(rating.value),note:note.value.trim(),confirmed:true};const key=JSON.stringify(payload);if(key!==previous){operation=crypto.randomUUID();previous=key;}if(await mutate('closeout_feedback',{...payload,operation_id:operation},submit,'closeout_feedback_recorded'))await overview();});c.append(form);
+    }
+    if(role==='owner'&&!o.decision&&!o.revoked_at){
+     const b=button('Withdraw unanswered closeout offer',async()=>{if(await mutate('closeout_revoke',{offer_id:o.id,confirmed:true},b,'closeout_revoked'))await overview();});c.append(b);
+    }
+    if(['manager','property_owner'].includes(role)&&o.state==='awaiting_customer'){
+     const form=el('form');form.className='yw602-form';
+     const name=input('closeout_signer');name.minLength=2;name.maxLength=120;
+     const decision=select('closeout_decision',[['accept','Accept completed work'],['dispute','Dispute completion / request rework']]);
+     const note=el('textarea');note.name='closeout_note';note.maxLength=1000;
+     const confirm=input('closeout_confirm','checkbox',false);
+     const submit=el('button','Record my completion decision');submit.type='submit';
+     let op=null,last=null;
+     form.append(label('Your signing name',name),label('Completion decision',decision),label('Comments (required for dispute)',note),label('I am the assigned customer and confirm this exact completion review.',confirm),submit);
+     form.addEventListener('submit',async e=>{e.preventDefault();if(!confirm.checked)return;if(decision.value==='dispute'&&note.value.trim().length<8){message.textContent='Please describe the disputed work.';return;}
+      const payload={offer_id:o.id,snapshot_sha256:o.snapshot_sha256,decision:decision.value,signer_name:name.value.trim(),note:note.value.trim(),confirmed:true};
+      const key=JSON.stringify(payload);if(key!==last){op=crypto.randomUUID();last=key;}
+      if(await mutate('closeout_respond',{...payload,operation_id:op},submit,'closeout_responded'))await overview();
+     });c.append(form);
+    }
+    closeouts.append(c);
+   }
+   if(!data.closeout_reviews.offers.length)closeouts.append(el('p','No authorized completion reviews are available.'));
+   if(role==='owner'){
+    const candidates=data.closeout_reviews.candidates.filter(x=>uuid(x.work_order_id)&&uuid(x.zone_id)&&uuid(x.closeout_package_id)&&uuid(x.quote_package_id));
+    const recipients=(data.customers||[]).filter(x=>uuid(x.id)&&['manager','property_owner'].includes(x.access_role)&&!x.revoked_at&&!x.property_revoked_at&&Date.parse(x.expires_at)>Date.now()+60000&&Date.parse(x.property_expires_at)>Date.now()+60000);
+    if(candidates.length&&recipients.length){
+     const form=el('form');form.className='yw602-form';form.append(el('h5','Assign an approved completion review'));
+     const choose=select('closeout_candidate',candidates.map((x,i)=>[String(i),x.work_order_number+' · '+x.zone_name+' · accepted quote '+x.quote_package_id.slice(0,8)]));
+     const person=select('closeout_customer',recipients.map(x=>[x.id,x.label+' · '+x.access_role]));
+     const days=input('closeout_days','number');days.min='1';days.max='7';days.step='1';days.value='1';
+     const confirm=input('closeout_offer_confirm','checkbox',false),submit=el('button','Offer completion review');submit.type='submit';
+     let last=null,offer=null,expiry=null;
+     form.append(label('Approved original closeout',choose),label('Assigned customer',person),label('Maximum review days',days),label('I authorize only this customer to review this exact completed work.',confirm),submit);
+     form.addEventListener('submit',async e=>{e.preventDefault();if(!confirm.checked||choose.value==='')return;const x=candidates[Number(choose.value)],u=recipients.find(y=>y.id===person.value);if(!x||!u)return;
+      const key=JSON.stringify([x.closeout_package_id,x.zone_id,x.quote_package_id,u.id,days.value]);
+      if(last!==key){last=key;offer=crypto.randomUUID();expiry=new Date(Math.min(Date.now()+Number(days.value)*86400000,Date.parse(u.expires_at),Date.parse(u.property_expires_at))-1000).toISOString();}
+      if(await mutate('closeout_offer',{offer_id:offer,work_order_id:x.work_order_id,zone_id:x.zone_id,closeout_package_id:x.closeout_package_id,quote_package_id:x.quote_package_id,customer_id:u.id,expires_at:expiry,confirmed:true},submit,'closeout_offered'))await overview();
+     });closeouts.append(form);
+    }else closeouts.append(el('p','An approved original closeout, completed work, accepted estimate, current quality control and explicitly authorized customer are required.'));
+   }
+   body.append(closeouts);
+  }
+  if(Array.isArray(data.service_issues)){
+   const issues=data.service_issues.filter(i=>uuid(i.id)&&uuid(i.zone_id)&&Number.isInteger(i.revision)&&Array.isArray(i.timeline));
+   const area=el('section');area.append(el('h4','Property monitoring & service issues'),el('p','Reported issues and office acknowledgements are not automatic dispatch, charges or verified live GPS. Attachments are not enabled.'));
+   const filter=select('issue_filter',[['all','All authorized reports'],...zones.map(z=>[z.id,z.zone_name])]);filter.value='all';
+   const list=el('div');list.setAttribute('aria-live','polite');
+   const stateLabel=v=>String(v).replaceAll('_',' ');
+   const redraw=()=>{
+    list.replaceChildren();
+    const visible=issues.filter(i=>filter.value==='all'||i.zone_id===filter.value);
+    for(const i of visible){
+     const card=el('article');card.className='yw602-change';card.append(el('h5',zones.find(z=>z.id===i.zone_id)?.zone_name||'Authorized zone'),el('strong',stateLabel(i.status)+' · '+i.priority),el('p',i.kind.replaceAll('_',' ')+': '+i.description),el('p','Last reported update: '+new Date(i.updated_at).toLocaleString()));
+     const timeline=el('details');timeline.append(el('summary','Status history'));for(const e of i.timeline)timeline.append(el('p',(e.event_kind==='work_link'?'Existing work order linked':stateLabel(e.status))+' · '+new Date(e.recorded_at).toLocaleString()+(e.note?' · '+e.note:'')));card.append(timeline);
+     const next={reported:'acknowledged',acknowledged:'scheduled',scheduled:'in_progress',in_progress:'completed',completed:'closed'}[i.status];
+     const canMove=role==='owner'&&next&&(!['scheduled','in_progress','completed'].includes(next)||uuid(i.work_order_id));
+     const canWithdraw=role!=='site_contact'&&i.own_report===true&&['reported','acknowledged'].includes(i.status);
+     const canLink=role==='owner'&&!uuid(i.work_order_id)&&['reported','acknowledged'].includes(i.status)&&jobs.some(w=>!['cancelled','void','completed'].includes(String(w.status).toLowerCase()));
+     if(canMove||canWithdraw||canLink){
+      const reason=input('issue_reason');reason.minLength=8;reason.maxLength=500;
+      card.append(label('Customer-safe status note',reason));
+      let operation=null,prior=null;
+      const run=async(action,status,control,workId)=>{
+       if(reason.value.trim().length<8){message.textContent='Enter a customer-safe status reason.';return;}
+       const currentPayload={issue_id:i.id,expected_revision:i.revision,status,note:reason.value.trim(),confirmed:true,...(workId?{work_order_id:workId}:{})};
+       const encoded=JSON.stringify(currentPayload);if(encoded!==prior){operation=crypto.randomUUID();prior=encoded;}
+       if(await mutate(action,{...currentPayload,operation_id:operation},control,'issue_updated'))await overview();
+      };
+      if(canLink){
+       const job=select('issue_link_job',jobs.filter(w=>!['cancelled','void','completed'].includes(String(w.status).toLowerCase())).map(w=>[w.id,w.work_order_number+' · '+w.status]));
+       const link=button('Link existing work order',()=>{if(uuid(job.value))run('issue_link',i.status,link,job.value);});card.append(label('Existing work order for office linkage',job),link);
+      }
+      if(canMove){const b=button('Record '+stateLabel(next),()=>run('issue_triage',next,b));card.append(b);}
+      if(canWithdraw){const b=button('Withdraw my report',()=>run('issue_withdraw','withdrawn',b));card.append(b);}
+     }
+     list.append(card);
+    }
+    if(!visible.length)list.append(el('p','No authorized reports for this selection.'));
+   };
+   filter.addEventListener('change',redraw);
+   zoneSelect.addEventListener('change',()=>{filter.value=zoneSelect.value||'all';redraw();});
+   area.append(label('Filter issue reports',filter),list);redraw();
+   if(role!=='site_contact'){
+    const form=el('form');form.className='yw602-form';
+    const zone=select('issue_zone',zones.map(z=>[z.id,z.zone_name]));
+    const job=select('issue_job',jobs.map(j=>[j.id,j.work_order_number+' · '+j.status]));job.required=false;job.options[0].textContent='No existing work order';
+    const kind=select('issue_kind',['maintenance','damage','service_request','safety_concern','other'].map(x=>[x,stateLabel(x)]));
+    const priority=select('issue_priority',['routine','priority','urgent'].map(x=>[x,x]));priority.value='routine';
+    const desc=el('textarea');desc.name='issue_description';desc.required=true;desc.minLength=8;desc.maxLength=1000;
+    const confirm=input('issue_confirm','checkbox',false),save=el('button','Report property issue');save.type='submit';
+    let issueId=null,operation=null,previous=null;
+    form.append(label('Affected zone',zone),label('Existing work order (optional)',job),label('Issue type',kind),label('Priority',priority),label('Describe issue',desc),label('I confirm this report for office review.',confirm),save);
+    form.addEventListener('submit',async e=>{
+     e.preventDefault();if(!confirm.checked||!uuid(zone.value))return;
+     const payload={zone_id:zone.value,work_order_id:job.value||null,kind:kind.value,priority:priority.value,description:desc.value.trim(),expected_revision:0,confirmed:true};
+     const key=JSON.stringify(payload);if(key!==previous){issueId=crypto.randomUUID();operation=crypto.randomUUID();previous=key;}
+     if(await mutate('issue_report',{...payload,issue_id:issueId,operation_id:operation},save,'issue_reported'))await overview();
+    });area.append(form);
+   }
+   body.append(area);
   }
   if(role!=='site_contact'&&Array.isArray(data.service_modules)&&Array.isArray(data.service_drafts)){
    const wizard=el('details');wizard.open=true;wizard.append(el('summary','Smart service wizard & custom requests'),el('p','Choose a guided service or describe a custom request. Save a private draft before submitting for contractor review. No price, booking or payment is confirmed.'));
