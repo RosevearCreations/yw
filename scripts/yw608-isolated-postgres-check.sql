@@ -39,6 +39,7 @@ create function public.ywi_is_platform_administrator_489() returns boolean langu
 -- Minimal original schema surfaces for the isolated predecessor QC function and canonical signoff.
 alter table public.work_orders add column updated_at timestamptz not null default now();
 create table public.estimates(id uuid primary key,company_id uuid,client_id uuid,client_site_id uuid,updated_at timestamptz not null default now());
+alter table public.estimates add column estimate_number text;
 create table public.estimate_quote_packages(id uuid primary key,estimate_id uuid,package_status text,render_version integer,accepted_at timestamptz,updated_at timestamptz not null default now());
 create table public.work_order_closeout_packages(id uuid primary key,work_order_id uuid unique,closeout_status text,customer_signoff_required boolean,customer_signoff_status text,approved_at timestamptz,review_request_status text,invoice_readiness_status text,customer_summary text,updated_at timestamptz not null default now(),signed_off_by_name text,signed_off_by_email text,signed_off_at timestamptz,customer_change_request_note text);
 create table public.work_order_customer_closeout_signoffs(id uuid primary key default gen_random_uuid(),closeout_package_id uuid,quote_package_id uuid,signoff_status text,signer_name text,customer_note text);

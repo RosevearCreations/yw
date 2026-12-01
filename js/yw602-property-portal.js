@@ -162,6 +162,16 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
    for(const r of (data.dispatch_reviews||[]).filter(r=>uuid(r.id)))section.append(el('p','Saved review · '+r.service_date+' · '+(r.decision||'Awaiting decision')+(r.canonical_order_applied?' · original stop order updated':'')+' · '+r.id.slice(0,8)));
    body.append(section);
   }
+  if(['owner','payer'].includes(role)&&Array.isArray(data.original_scope_refs)){
+   const section=el('section');section.append(el('h4','Original estimate and applied extras'),el('p','Existing job-linked estimate references and separately authorized, applied extras only. Accepted quote totals are not posted invoice totals.'));
+   for(const r of data.original_scope_refs.filter(x=>uuid(x.work_order_id)&&uuid(x.estimate_id)&&Array.isArray(x.applied_extras))){
+    const c=el('article');c.className='yw602-change';c.append(el('h5',r.work_order_number+' · '+(r.estimate_number||'Original estimate reference')));
+    for(const x of r.applied_extras)c.append(el('p',x.change_order_number+' · '+x.accepted_scope+' · accepted gross CAD $'+(Number(x.accepted_gross_cents)/100).toFixed(2)));
+    if(!r.applied_extras.length)c.append(el('p','No independently authorized and applied extra is recorded.'));section.append(c);
+   }
+   if(!data.original_scope_refs.length)section.append(el('p','No current original estimate-to-job link is available.'));
+   body.append(section);
+  }
   if(['owner','payer'].includes(role)&&Array.isArray(data.invoice_refs)){
    const section=el('section');section.append(el('h4','Original issued invoice references'),el('p','Read-only references from reconciled Finance records. No payment, posting or invoice generation is performed here.'));
    for(const i of data.invoice_refs.filter(x=>uuid(x.invoice_id)&&uuid(x.work_order_id)))section.append(el('p',i.invoice_number+' · '+i.work_order_number+' · '+i.invoice_status));

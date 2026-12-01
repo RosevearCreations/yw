@@ -55,6 +55,31 @@ revoke all on function yw602_private.closeout_snapshot_607(uuid,uuid,uuid,uuid,u
 
 -- Read only the original, reconciled Finance document on the authorized property.
 -- A general manager, resident or site contact does not obtain payer authority.
+-- Exact original job/estimate linkage and independently authorized, applied extra scope.
+-- Read-only. Never convert gross customer quote cents to net invoice amounts or create an estimate.
+create function yw602_private.original_scope_refs_607(p_company uuid,p_site uuid,p_client uuid,p_role text)
+returns jsonb language sql stable security invoker set search_path='' as $scope$
+ select case when p_role in ('owner','payer') then coalesce(jsonb_agg(to_jsonb(k)),'[]'::jsonb) else '[]'::jsonb end from (
+ select w.id as work_order_id,w.work_order_number,e.id as estimate_id,e.estimate_number,
+ (select coalesce(jsonb_agg(to_jsonb(v)),'[]'::jsonb) from (
+   select r.id as request_id,q.version,q.scope as accepted_scope,ch.change_order_number,
+   q.total_cents as accepted_gross_cents,ch.scope_application_status
+   from public.ywi_602_property_changes r
+   join public.client_site_zones z on z.id=r.zone_id and z.client_site_id=p_site and z.is_active
+   join public.ywi_602_change_handoffs h on h.request_id=r.id
+   join public.ywi_602_change_decisions d on d.request_id=r.id and d.version=h.version and d.decision='accept'
+   join public.ywi_602_change_quotes q on q.request_id=r.id and q.version=d.version
+   join public.change_orders ch on ch.id=h.change_order_id and ch.work_order_id=w.id and ch.estimate_id=e.id
+   where r.company_id=p_company and r.site_id=p_site and r.work_order_id=w.id and ch.status='approved'
+   and ch.review_status='approved_for_pricing' and ch.customer_authorization_status='authorized' and ch.scope_application_status='applied'
+   and not exists(select 1 from public.ywi_602_change_quotes newer where newer.request_id=q.request_id and newer.version>q.version)
+   order by r.requested_at,r.id limit 100) v) as applied_extras
+ from public.work_orders w join public.estimates e on e.id=w.estimate_id and e.company_id=w.company_id and e.client_id=w.client_id and e.client_site_id=w.client_site_id
+ where p_role in ('owner','payer') and w.company_id=p_company and w.client_site_id=p_site and w.client_id=p_client
+ order by w.created_at desc,w.id limit 100) k
+$scope$;
+revoke all on function yw602_private.original_scope_refs_607(uuid,uuid,uuid,text) from public,anon,authenticated,service_role;
+
 create function yw602_private.invoice_refs_607(p_company uuid,p_site uuid,p_client uuid,p_role text)
 returns jsonb language sql stable security invoker set search_path='' as $invoice$
  select case when p_role in ('owner','payer') then coalesce(jsonb_agg(to_jsonb(k)),'[]'::jsonb) else '[]'::jsonb end from (
@@ -397,6 +422,7 @@ begin
   return jsonb_build_object('state','property_overview','itemized_quote_enabled',true,'company_id',company,'site_id',site,'access_role',actor_role,'can_approve',can_approve,'per_quote_cents',cap,'approval_budget_cents',budget,'approval_remaining_cents',case when can_approve then greatest(0,budget-spent) else null end,'zones',result,
   'closeout_reviews',yw602_private.closeout_overview_607(actor,customer_company,company,site,client,actor_role),
   'invoice_refs',yw602_private.invoice_refs_607(company,site,client,actor_role),
+  'original_scope_refs',yw602_private.original_scope_refs_607(company,site,client,actor_role),
   'service_issues',(select coalesce(jsonb_agg(to_jsonb(k)),'[]'::jsonb) from (select i.id,i.zone_id,i.work_order_id,i.kind,i.priority,i.description,i.status,i.revision,i.created_at,i.updated_at,(i.reported_by=actor and i.customer_actor=(customer_company is not null)) as own_report,(select coalesce(jsonb_agg(jsonb_build_object('revision',e.revision,'status',e.next_status,'event_kind',e.event_kind,'note',e.note,'recorded_at',e.recorded_at) order by e.revision),'[]'::jsonb) from public.ywi_606_issue_events e where e.issue_id=i.id) as timeline from public.ywi_606_service_issues i where i.company_id=company and i.site_id=site and exists(select 1 from public.client_site_zones z where z.id=i.zone_id and z.client_site_id=site and z.is_active=true) and (i.work_order_id is null or exists(select 1 from public.work_orders w where w.id=i.work_order_id and w.company_id=company and w.client_id=client and w.client_site_id=site)) and (actor_role='owner' or (i.reported_by=actor and i.customer_actor=(customer_company is not null))) order by i.updated_at desc limit 100) k),
   'service_modules',(select coalesce(jsonb_agg(m.module_key order by m.module_key),'[]'::jsonb) from public.ywi_company_service_modules m where m.company_id=company and m.enabled=true),
   'service_drafts',(select coalesce(jsonb_agg(to_jsonb(x)),'[]'::jsonb) from (select dr.id,dr.zone_id,dr.work_order_id,dr.mode,dr.module_key,dr.quantity,dr.unit,dr.season,dr.description,dr.revision,dr.submitted_at,dr.request_id from public.ywi_604_service_drafts dr where dr.company_id=company and dr.site_id=site and exists(select 1 from public.client_site_zones z where z.id=dr.zone_id and z.client_site_id=site and z.is_active=true) and (dr.work_order_id is null or exists(select 1 from public.work_orders w where w.id=dr.work_order_id and w.company_id=company and w.client_id=client and w.client_site_id=site)) and ((dr.actor_id=actor and dr.customer_actor=(customer_company is not null)) or (actor_role='owner' and dr.submitted_at is not null)) order by dr.updated_at desc limit 100) x),

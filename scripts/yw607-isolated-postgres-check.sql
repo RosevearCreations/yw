@@ -39,6 +39,7 @@ create function public.ywi_is_platform_administrator_489() returns boolean langu
 -- Minimal original schema surfaces for the isolated predecessor QC function and canonical signoff.
 alter table public.work_orders add column updated_at timestamptz not null default now();
 create table public.estimates(id uuid primary key,company_id uuid,client_id uuid,client_site_id uuid,updated_at timestamptz not null default now());
+alter table public.estimates add column estimate_number text;
 create table public.estimate_quote_packages(id uuid primary key,estimate_id uuid,package_status text,render_version integer,accepted_at timestamptz,updated_at timestamptz not null default now());
 create table public.work_order_closeout_packages(id uuid primary key,work_order_id uuid unique,closeout_status text,customer_signoff_required boolean,customer_signoff_status text,approved_at timestamptz,review_request_status text,invoice_readiness_status text,customer_summary text,updated_at timestamptz not null default now(),signed_off_by_name text,signed_off_by_email text,signed_off_at timestamptz,customer_change_request_note text);
 create table public.work_order_customer_closeout_signoffs(id uuid primary key default gen_random_uuid(),closeout_package_id uuid,quote_package_id uuid,signoff_status text,signer_name text,customer_note text);
@@ -157,6 +158,17 @@ begin
  r:=public.ywi_602_customer_portal(code,'closeout_repeat_draft',answer);if r->>'state'<>'repeat_draft_saved' or r->>'replayed'<>'false' then raise exception 'repeat draft not recorded';end if;
  r:=public.ywi_602_customer_portal(code,'closeout_repeat_draft',answer);if r->>'replayed'<>'true' then raise exception 'repeat draft replay';end if;
  denied:=false;begin perform public.ywi_602_customer_portal(code,'closeout_repeat_draft',answer||jsonb_build_object('draft_id',public.fixture_id(124)));exception when others then denied:=true;end;if not denied then raise exception 'duplicate repeat draft';end if;
+ -- Fixture original approved/applied extra plus a separate pending handoff: only the exact applied extra is shown.
+ reset role;
+ update public.estimates set estimate_number='FIX-EST-1' where id=public.fixture_id(90);
+ insert into public.ywi_602_property_changes(id,company_id,site_id,zone_id,work_order_id,requested_by,requested_by_customer,request_nonce,description) values
+ (public.fixture_id(130),public.fixture_id(10),public.fixture_id(20),public.fixture_id(40),public.fixture_id(50),cust,true,public.fixture_id(131),'Fixture extra mulch scope');
+ insert into public.ywi_602_change_quotes(request_id,version,scope,quantity,unit,total_cents,issued_by,expires_at) values(public.fixture_id(130),1,'Fixture approved mulch',1,'visit',5000,public.fixture_id(1),now()+interval '1 day');
+ insert into public.ywi_602_change_decisions(request_id,version,decision,decided_by) values(public.fixture_id(130),1,'accept',cust);
+ insert into public.change_orders(id,work_order_id,estimate_id,change_order_number,status,scope_summary,review_status,customer_authorization_status,scope_application_status) values(public.fixture_id(132),public.fixture_id(50),public.fixture_id(90),'FIX-EXTRA-1','approved','Fixture approved mulch','approved_for_pricing','authorized','applied');
+ insert into public.ywi_602_change_handoffs(request_id,version,change_order_id,handed_by) values(public.fixture_id(130),1,public.fixture_id(132),public.fixture_id(1));
+ set local role anon;
+ r:=public.ywi_602_customer_portal(code,'overview',p);if jsonb_array_length(r->'original_scope_refs')<>0 then raise exception 'manager financial scope leak';end if;
  -- A separate, authorized payer can see the original issued reference only after actual Finance lineage exists.
  reset role;
  update public.work_order_closeout_packages set invoice_readiness_status='ready' where id=public.fixture_id(94);
@@ -171,6 +183,10 @@ begin
  perform public.ywi_602_property_portal('grant',p||jsonb_build_object('user_id',other,'access_role','payer','confirmed',true,'expires_at',now()+interval '3 days'));
  perform set_config('request.jwt.claim.sub','',true);set local role anon;
  r:=public.ywi_602_customer_portal(other_code,'overview',p);if jsonb_array_length(r->'invoice_refs')<>1 or r->'invoice_refs'->0->>'invoice_id'<>public.fixture_id(126)::text then raise exception 'payer exact invoice reference missing';end if;
+ if not exists(select 1 from jsonb_array_elements(r->'original_scope_refs') x where x->>'estimate_id'=public.fixture_id(90)::text and x->>'estimate_number'='FIX-EST-1' and jsonb_array_length(x->'applied_extras')=1 and x->'applied_extras'->0->>'change_order_number'='FIX-EXTRA-1') then raise exception 'canonical original estimate or extra reference missing';end if;
+ reset role;update public.change_orders set scope_application_status='not_applied' where id=public.fixture_id(132);set local role anon;
+ r:=public.ywi_602_customer_portal(other_code,'overview',p);if exists(select 1 from jsonb_array_elements(r->'original_scope_refs') x where jsonb_array_length(x->'applied_extras')<>0) then raise exception 'unapplied extra represented as applied';end if;
+ reset role;update public.change_orders set scope_application_status='applied' where id=public.fixture_id(132);set local role anon;
  reset role;update public.ar_invoices set balance_due=112 where id=public.fixture_id(126);set local role anon;
  r:=public.ywi_602_customer_portal(other_code,'overview',p);if jsonb_array_length(r->'invoice_refs')<>0 then raise exception 'unreconciled invoice reference exposed';end if;
  reset role;update public.ar_invoices set balance_due=113 where id=public.fixture_id(126);
