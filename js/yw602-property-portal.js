@@ -162,6 +162,12 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
    for(const r of (data.dispatch_reviews||[]).filter(r=>uuid(r.id)))section.append(el('p','Saved review · '+r.service_date+' · '+(r.decision||'Awaiting decision')+(r.canonical_order_applied?' · original stop order updated':'')+' · '+r.id.slice(0,8)));
    body.append(section);
   }
+  if(['owner','payer'].includes(role)&&Array.isArray(data.invoice_refs)){
+   const section=el('section');section.append(el('h4','Original issued invoice references'),el('p','Read-only references from reconciled Finance records. No payment, posting or invoice generation is performed here.'));
+   for(const i of data.invoice_refs.filter(x=>uuid(x.invoice_id)&&uuid(x.work_order_id)))section.append(el('p',i.invoice_number+' · '+i.work_order_number+' · '+i.invoice_status));
+   if(!data.invoice_refs.length)section.append(el('p','No independently reconciled issued invoice reference is available for this property.'));
+   body.append(section);
+  }
   if(data.closeout_reviews&&Array.isArray(data.closeout_reviews.offers)&&Array.isArray(data.closeout_reviews.candidates)){
    const closeouts=el('section');closeouts.append(el('h4','Customer completion review'),el('p','Review the exact approved work-order summary. Sign-off does not collect money, post an invoice, send a message or automatically release another job. Private photos are not available here.'));
    for(const o of data.closeout_reviews.offers.filter(x=>uuid(x.id)&&uuid(x.work_order_id)&&x.snapshot&&/^[a-f0-9]{64}$/.test(x.snapshot_sha256||''))){

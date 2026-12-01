@@ -53,6 +53,30 @@ returns jsonb language sql stable security invoker set search_path='' as $snap$
 $snap$;
 revoke all on function yw602_private.closeout_snapshot_607(uuid,uuid,uuid,uuid,uuid,uuid,uuid) from public,anon,authenticated,service_role;
 
+-- Read only the original, reconciled Finance document on the authorized property.
+-- A general manager, resident or site contact does not obtain payer authority.
+create function yw602_private.invoice_refs_607(p_company uuid,p_site uuid,p_client uuid,p_role text)
+returns jsonb language sql stable security invoker set search_path='' as $invoice$
+ select case when p_role in ('owner','payer') then coalesce(jsonb_agg(to_jsonb(k)),'[]'::jsonb) else '[]'::jsonb end from (
+ select a.id as invoice_id,a.invoice_number,a.invoice_status,w.id as work_order_id,w.work_order_number
+ from public.work_orders w
+ join public.work_order_closeout_packages cp on cp.work_order_id=w.id and cp.closeout_status='approved' and cp.customer_signoff_status='signed' and cp.invoice_readiness_status='ready'
+ join public.estimates e on e.id=w.estimate_id and e.company_id=w.company_id and e.client_id=w.client_id and e.client_site_id=w.client_site_id
+ join public.job_invoice_candidates c on c.work_order_id=w.id and c.estimate_id=e.id and c.client_id=w.client_id and c.client_site_id=w.client_site_id and c.candidate_status='posted'
+ join public.job_invoice_postings p on p.invoice_candidate_id=c.id and p.posting_status='posted' and p.posted_at is not null
+ join public.ar_invoices a on a.id=p.ar_invoice_id and a.work_order_id=w.id and a.client_id=w.client_id and a.invoice_status in ('issued','partial','paid','overdue')
+ where p_role in ('owner','payer') and w.company_id=p_company and w.client_site_id=p_site and w.client_id=p_client and w.status='completed'
+ and (select count(*) from public.job_invoice_candidates c2 where c2.work_order_id=w.id)=1
+ and (select count(*) from public.job_invoice_postings p2 where p2.invoice_candidate_id=c.id)=1
+ and (select count(*) from public.ar_invoices a2 where a2.work_order_id=w.id)=1
+ and c.subtotal>0 and c.tax_total>=0 and c.total_amount=c.subtotal+c.tax_total
+ and a.subtotal=c.subtotal and a.tax_total=c.tax_total and a.total_amount=c.total_amount
+ and a.amount_paid>=0 and a.balance_due>=0 and a.amount_paid+a.balance_due=a.total_amount
+ and (a.invoice_status<>'paid' or a.balance_due=0)
+ order by w.id limit 100) k
+$invoice$;
+revoke all on function yw602_private.invoice_refs_607(uuid,uuid,uuid,text) from public,anon,authenticated,service_role;
+
 create function yw602_private.closeout_overview_607(p_actor uuid,p_customer_company uuid,p_company uuid,p_site uuid,p_client uuid,p_role text)
 returns jsonb language sql stable security invoker set search_path='' as $overview$
  select jsonb_build_object(
@@ -372,6 +396,7 @@ begin
   if jsonb_array_length(result)>100 then raise exception 'YW602 zone limit exceeded';end if;
   return jsonb_build_object('state','property_overview','itemized_quote_enabled',true,'company_id',company,'site_id',site,'access_role',actor_role,'can_approve',can_approve,'per_quote_cents',cap,'approval_budget_cents',budget,'approval_remaining_cents',case when can_approve then greatest(0,budget-spent) else null end,'zones',result,
   'closeout_reviews',yw602_private.closeout_overview_607(actor,customer_company,company,site,client,actor_role),
+  'invoice_refs',yw602_private.invoice_refs_607(company,site,client,actor_role),
   'service_issues',(select coalesce(jsonb_agg(to_jsonb(k)),'[]'::jsonb) from (select i.id,i.zone_id,i.work_order_id,i.kind,i.priority,i.description,i.status,i.revision,i.created_at,i.updated_at,(i.reported_by=actor and i.customer_actor=(customer_company is not null)) as own_report,(select coalesce(jsonb_agg(jsonb_build_object('revision',e.revision,'status',e.next_status,'event_kind',e.event_kind,'note',e.note,'recorded_at',e.recorded_at) order by e.revision),'[]'::jsonb) from public.ywi_606_issue_events e where e.issue_id=i.id) as timeline from public.ywi_606_service_issues i where i.company_id=company and i.site_id=site and exists(select 1 from public.client_site_zones z where z.id=i.zone_id and z.client_site_id=site and z.is_active=true) and (i.work_order_id is null or exists(select 1 from public.work_orders w where w.id=i.work_order_id and w.company_id=company and w.client_id=client and w.client_site_id=site)) and (actor_role='owner' or (i.reported_by=actor and i.customer_actor=(customer_company is not null))) order by i.updated_at desc limit 100) k),
   'service_modules',(select coalesce(jsonb_agg(m.module_key order by m.module_key),'[]'::jsonb) from public.ywi_company_service_modules m where m.company_id=company and m.enabled=true),
   'service_drafts',(select coalesce(jsonb_agg(to_jsonb(x)),'[]'::jsonb) from (select dr.id,dr.zone_id,dr.work_order_id,dr.mode,dr.module_key,dr.quantity,dr.unit,dr.season,dr.description,dr.revision,dr.submitted_at,dr.request_id from public.ywi_604_service_drafts dr where dr.company_id=company and dr.site_id=site and exists(select 1 from public.client_site_zones z where z.id=dr.zone_id and z.client_site_id=site and z.is_active=true) and (dr.work_order_id is null or exists(select 1 from public.work_orders w where w.id=dr.work_order_id and w.company_id=company and w.client_id=client and w.client_site_id=site)) and ((dr.actor_id=actor and dr.customer_actor=(customer_company is not null)) or (actor_role='owner' and dr.submitted_at is not null)) order by dr.updated_at desc limit 100) x),

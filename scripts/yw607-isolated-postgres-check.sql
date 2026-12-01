@@ -50,6 +50,9 @@ create table public.work_order_quality_control_deficiencies(qc_run_id uuid,defic
 create table public.work_order_quality_control_evidence_links(qc_run_id uuid,evidence_role text);
 create table public.job_sessions(id uuid primary key,work_order_id uuid,session_status text,completion_state text,workability_status text,return_visit_required boolean,created_at timestamptz default now(),updated_at timestamptz default now());
 \ir yw607-original-qc-fixture.generated.sql
+create table public.job_invoice_candidates(id uuid primary key,work_order_id uuid,estimate_id uuid,client_id uuid,client_site_id uuid,candidate_status text,subtotal numeric,tax_total numeric,total_amount numeric);
+create table public.job_invoice_postings(id uuid primary key,invoice_candidate_id uuid,posting_status text,posted_at timestamptz,ar_invoice_id uuid);
+create table public.ar_invoices(id uuid primary key,work_order_id uuid,client_id uuid,invoice_number text,invoice_status text,subtotal numeric,tax_total numeric,total_amount numeric,amount_paid numeric,balance_due numeric);
 \ir ../sql/yw607_canonical_customer_closeout.sql
 begin;
 create function public.fixture_id(n integer) returns uuid language sql immutable as $$select ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid$$;
@@ -154,6 +157,24 @@ begin
  r:=public.ywi_602_customer_portal(code,'closeout_repeat_draft',answer);if r->>'state'<>'repeat_draft_saved' or r->>'replayed'<>'false' then raise exception 'repeat draft not recorded';end if;
  r:=public.ywi_602_customer_portal(code,'closeout_repeat_draft',answer);if r->>'replayed'<>'true' then raise exception 'repeat draft replay';end if;
  denied:=false;begin perform public.ywi_602_customer_portal(code,'closeout_repeat_draft',answer||jsonb_build_object('draft_id',public.fixture_id(124)));exception when others then denied:=true;end;if not denied then raise exception 'duplicate repeat draft';end if;
+ -- A separate, authorized payer can see the original issued reference only after actual Finance lineage exists.
+ reset role;
+ update public.work_order_closeout_packages set invoice_readiness_status='ready' where id=public.fixture_id(94);
+ insert into public.job_invoice_candidates values(public.fixture_id(125),public.fixture_id(50),public.fixture_id(90),public.fixture_id(30),public.fixture_id(20),'posted',100,13,113);
+ insert into public.ar_invoices values(public.fixture_id(126),public.fixture_id(50),public.fixture_id(30),'FIX-AR-1','issued',100,13,113,0,113);
+ insert into public.job_invoice_postings values(public.fixture_id(127),public.fixture_id(125),'posted',now(),public.fixture_id(126));
+ set local role anon;
+ r:=public.ywi_602_customer_portal(code,'overview',p);if jsonb_array_length(r->'invoice_refs')<>0 then raise exception 'manager without payer role invoice leak';end if;
+ set local role authenticated;perform set_config('request.jwt.claim.sub',public.fixture_id(1)::text,true);
+ r:=public.ywi_602_property_portal('overview',p);if jsonb_array_length(r->'invoice_refs')<>1 or r->'invoice_refs'->0->>'invoice_number'<>'FIX-AR-1' then raise exception 'owner exact invoice reference missing';end if;
+ r:=public.ywi_602_property_portal('customer_create',p||jsonb_build_object('label','Fixture payer','confirmed',true));other:=(r->>'customer_id')::uuid;other_code:=r->>'access_code';
+ perform public.ywi_602_property_portal('grant',p||jsonb_build_object('user_id',other,'access_role','payer','confirmed',true,'expires_at',now()+interval '3 days'));
+ perform set_config('request.jwt.claim.sub','',true);set local role anon;
+ r:=public.ywi_602_customer_portal(other_code,'overview',p);if jsonb_array_length(r->'invoice_refs')<>1 or r->'invoice_refs'->0->>'invoice_id'<>public.fixture_id(126)::text then raise exception 'payer exact invoice reference missing';end if;
+ reset role;update public.ar_invoices set balance_due=112 where id=public.fixture_id(126);set local role anon;
+ r:=public.ywi_602_customer_portal(other_code,'overview',p);if jsonb_array_length(r->'invoice_refs')<>0 then raise exception 'unreconciled invoice reference exposed';end if;
+ reset role;update public.ar_invoices set balance_due=113 where id=public.fixture_id(126);
+ update public.work_order_closeout_packages set invoice_readiness_status='waiting_customer_signoff' where id=public.fixture_id(94);
 end$test$;
 reset role;
 do $verify$begin

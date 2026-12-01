@@ -50,6 +50,9 @@ create table public.work_order_quality_control_deficiencies(qc_run_id uuid,defic
 create table public.work_order_quality_control_evidence_links(qc_run_id uuid,evidence_role text);
 create table public.job_sessions(id uuid primary key,work_order_id uuid,session_status text,completion_state text,workability_status text,return_visit_required boolean,created_at timestamptz default now(),updated_at timestamptz default now());
 \ir yw607-original-qc-fixture.generated.sql
+create table public.job_invoice_candidates(id uuid primary key,work_order_id uuid,estimate_id uuid,client_id uuid,client_site_id uuid,candidate_status text,subtotal numeric,tax_total numeric,total_amount numeric);
+create table public.job_invoice_postings(id uuid primary key,invoice_candidate_id uuid,posting_status text,posted_at timestamptz,ar_invoice_id uuid);
+create table public.ar_invoices(id uuid primary key,work_order_id uuid,client_id uuid,invoice_number text,invoice_status text,subtotal numeric,tax_total numeric,total_amount numeric,amount_paid numeric,balance_due numeric);
 \ir ../sql/yw607_canonical_customer_closeout.sql
 alter table public.client_sites add column latitude numeric,add column longitude numeric;
 create table public.route_territories(id uuid primary key,territory_name text,territory_status text,owner_profile_id uuid,updated_at timestamptz not null default now());
