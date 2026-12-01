@@ -167,6 +167,16 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
    for(const o of data.closeout_reviews.offers.filter(x=>uuid(x.id)&&uuid(x.work_order_id)&&x.snapshot&&/^[a-f0-9]{64}$/.test(x.snapshot_sha256||''))){
     const c=el('article');c.className='yw602-change';c.append(el('h5',o.snapshot.work_order_number+' · '+(zones.find(z=>z.id===o.zone_id)?.zone_name||'Authorized zone')),el('p',o.snapshot.customer_summary),el('p','Review status: '+String(o.state).replaceAll('_',' ')),el('p','Review expires '+new Date(o.expires_at).toLocaleString()));
     if(o.decision)c.append(el('p','Recorded response: '+o.decision+(o.customer_note?' · '+o.customer_note:'')));
+    if(o.feedback_at)c.append(el('p','Private service feedback: '+o.feedback_rating+'/5'+(o.feedback_note?' · '+o.feedback_note:'')));
+    if(['manager','property_owner'].includes(role)&&o.decision&&o.signoff_id&&!o.feedback_at){
+     const form=el('form');form.className='yw602-form';
+     const rating=select('closeout_feedback_rating',[1,2,3,4,5].map(n=>[String(n),n+' / 5']));
+     const note=el('textarea');note.name='closeout_feedback_note';note.maxLength=1000;
+     const confirm=input('closeout_feedback_confirm','checkbox',false),submit=el('button','Save private service feedback');submit.type='submit';
+     let operation=null,previous=null;
+     form.append(label('Service satisfaction',rating),label('Private comments (optional)',note),label('I confirm this feedback is for the service company, not a public review.',confirm),submit);
+     form.addEventListener('submit',async e=>{e.preventDefault();if(!confirm.checked||!rating.value)return;const payload={offer_id:o.id,snapshot_sha256:o.snapshot_sha256,rating:Number(rating.value),note:note.value.trim(),confirmed:true};const key=JSON.stringify(payload);if(key!==previous){operation=crypto.randomUUID();previous=key;}if(await mutate('closeout_feedback',{...payload,operation_id:operation},submit,'closeout_feedback_recorded'))await overview();});c.append(form);
+    }
     if(role==='owner'&&!o.decision&&!o.revoked_at){
      const b=button('Withdraw unanswered closeout offer',async()=>{if(await mutate('closeout_revoke',{offer_id:o.id,confirmed:true},b,'closeout_revoked'))await overview();});c.append(b);
     }

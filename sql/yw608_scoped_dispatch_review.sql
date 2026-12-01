@@ -155,7 +155,7 @@ declare
  canonical public.change_orders%rowtype; handoff public.ywi_602_change_handoffs%rowtype;
 begin
  if actor is null then raise exception 'YW602 verified identity required' using errcode='42501';end if;
- if customer_company is not null and p_action not in ('list','overview','request','decide','draft_save','draft_submit','issue_report','issue_withdraw','closeout_respond') then raise exception 'YW602 customer action denied' using errcode='42501';end if;
+ if customer_company is not null and p_action not in ('list','overview','request','decide','draft_save','draft_submit','issue_report','issue_withdraw','closeout_respond','closeout_feedback') then raise exception 'YW602 customer action denied' using errcode='42501';end if;
  if jsonb_typeof(p_payload) is distinct from 'object' or length(p_payload::text)>12000 then
  raise exception 'YW602 invalid request';end if;
  if p_action='list' then
@@ -195,7 +195,7 @@ begin
   can_approve:=actor_role in ('payer','manager','property_owner') and cap is not null and budget is not null;
   if can_approve then select coalesce(sum(qx.total_cents),0) into spent from public.ywi_602_change_decisions dx join public.ywi_602_change_quotes qx on qx.request_id=dx.request_id and qx.version=dx.version join public.ywi_602_property_changes rx on rx.id=dx.request_id where rx.company_id=company and rx.site_id=site and dx.decided_by=actor and dx.decision='accept';end if;
  end if;
- if p_action in ('closeout_offer','closeout_respond','closeout_revoke') then
+ if p_action in ('closeout_offer','closeout_respond','closeout_revoke','closeout_feedback') then
   return yw602_private.closeout_action_607(actor,customer_company,company,site,client,owner_id,actor_role,p_action,p_payload);
  end if;
  if p_action in ('dispatch_route_preview','dispatch_route_save','dispatch_route_decide') then
