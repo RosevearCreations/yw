@@ -122,6 +122,19 @@ begin
  r:=public.ywi_602_customer_portal(other_code,'overview',p);if jsonb_array_length(r->'closeout_reviews'->'offers')<>0 then raise exception 'other customer offer leak';end if;
  denied:=false;begin perform public.ywi_602_customer_portal(other_code,'closeout_respond',answer);exception when insufficient_privilege then denied:=true;end;if not denied then raise exception 'other manager signoff';end if;
  r:=public.ywi_602_customer_portal(code,'overview',p);if jsonb_array_length(r->'closeout_reviews'->'offers')<>2 then raise exception 'assigned offers absent';end if;
+ -- Current credential and property grant must remain valid even for an exact response.
+ denied:=false;begin perform public.ywi_602_customer_portal(code,'closeout_respond',answer||jsonb_build_object('company_id',public.fixture_id(11),'site_id',public.fixture_id(21)));exception when insufficient_privilege then denied:=true;end;if not denied then raise exception 'cross-company response accepted';end if;
+ reset role;update public.ywi_602_customer_identities set revoked_at=now() where id=cust;set local role anon;
+ denied:=false;begin perform public.ywi_602_customer_portal(code,'closeout_respond',answer);exception when insufficient_privilege then denied:=true;end;if not denied then raise exception 'revoked credential accepted';end if;
+ reset role;update public.ywi_602_customer_identities set revoked_at=null where id=cust;
+ update public.ywi_602_property_access set expires_at=now()-interval '1 second' where user_id=cust and site_id=public.fixture_id(20);set local role anon;
+ denied:=false;begin perform public.ywi_602_customer_portal(code,'closeout_respond',answer);exception when insufficient_privilege then denied:=true;end;if not denied then raise exception 'expired property grant accepted';end if;
+ reset role;update public.ywi_602_property_access set expires_at=now()+interval '3 days' where user_id=cust and site_id=public.fixture_id(20);
+ update public.ywi_607_closeout_offers set expires_at=now()-interval '1 second' where id=public.fixture_id(110);set local role anon;
+ denied:=false;begin perform public.ywi_602_customer_portal(code,'closeout_respond',answer);exception when insufficient_privilege then denied:=true;end;if not denied then raise exception 'expired offer accepted';end if;
+ reset role;update public.ywi_607_closeout_offers set expires_at=(offer->>'expires_at')::timestamptz where id=public.fixture_id(110);set local role anon;
+ denied:=false;begin perform public.ywi_602_customer_portal(code,'closeout_revoke',answer);exception when insufficient_privilege then denied:=true;end;if not denied then raise exception 'customer revoked owner offer';end if;
+
  reset role;update public.work_order_closeout_packages set customer_summary='Changed summary' where id=public.fixture_id(94);set local role anon;
  denied:=false;begin perform public.ywi_602_customer_portal(code,'closeout_respond',answer);exception when others then denied:=true;end;if not denied then raise exception 'stale snapshot accepted';end if;
  reset role;update public.work_order_closeout_packages set customer_summary='North bed completed per approved scope' where id=public.fixture_id(94);set local role anon;
