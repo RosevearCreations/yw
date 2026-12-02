@@ -102,3 +102,6 @@ verify_jwt = true
 
 [functions.yw599-independent-recovery]
 verify_jwt = true
+
+[functions.yw610-demo-import]
+verify_jwt = true
