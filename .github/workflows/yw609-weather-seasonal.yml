@@ -1,0 +1,21 @@
+name: YW609 recorded weather and seasonal advisory acceptance
+on:
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: npm ci --no-audit --no-fund
+      - run: node --check js/admin-weather-workability-ui.js
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test --config=playwright.config.mjs tests/browser/weather-workability.spec.mjs
+      - run: npm run test:weather-workability
+      - run: npm run build:vercel
