@@ -11,7 +11,7 @@ BUCKET="yw610-rosevear-demo"
 ID=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$")
 PROP=re.compile(r"^RL-P\d{3,4}$")
 CUSTOMER=re.compile(r"^RL-C\d{3,4}$")
-APPROVED={"approved","accepted","ready_for_import","ready for import","reviewed_approved","auto_approved","auto-approved"}
+APPROVED={"approved","accepted","ready_for_import","ready for import","reviewed_approved","auto_approved","auto-approved","exported"}
 REQUIRED={"image_id","relative_path","company_identifier","property_identifier","customer_identifier","category","property_zone","synthetic_image","quality_review_status","width","height"}
 def digest(b): return hashlib.sha256(b).hexdigest()
 def manifest(root, explicit):
@@ -78,7 +78,8 @@ def prepare(root, mf):
                 if cid: customers.add(cid)
                 status=row["quality_review_status"].strip().lower()
                 if status not in APPROVED: raise ValueError("Image not explicitly approved: "+status)
-                path=find_image(root,mf,row["relative_path"])
+                delivery=row.get("delivery_webp_path") or row.get("delivery_path") or row.get("webp_path") or row["relative_path"]
+                path=find_image(root,mf,delivery)
                 if path in paths: raise ValueError("Duplicate file path")
                 paths.add(path)
                 data=path.read_bytes()
@@ -87,6 +88,8 @@ def prepare(root, mf):
                     if im.format!="WEBP" or im.size!=(int(row["width"]),int(row["height"])): raise ValueError("Image format/dimensions mismatch")
                     im.load()
                 sha=digest(data)
+                expected=(row.get("delivery_sha256") or row.get("webp_sha256") or row.get("delivery_webp_sha256") or "").strip().lower()
+                if expected and expected!=sha: raise ValueError("Delivery checksum differs from reviewed export")
                 if sha in content_hashes: raise ValueError("Duplicate image bytes")
                 content_hashes.add(sha)
                 allowed=REQUIRED|{"index","entity_id","filename","service_division","service_activity","equipment_identifier","employee_identifier","job_stage","camera_perspective","season","caption","alternative_text","seed","reference_id"}
