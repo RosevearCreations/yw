@@ -4,6 +4,65 @@
   const $=(id)=>document.getElementById(id);
   const esc=(v)=>String(v??'').replace(/[&<>"']/g,(m)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
   const label=(v)=>String(v||'').replaceAll('_',' ');
+
+  // YW609: recorded evidence only. No weather provider, schedule, or safety authority.
+  const YW609_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+  const yw609Number = value => (value !== null && value !== undefined && String(value).trim() !== '' && Number.isFinite(Number(value))) ? Number(value) : null;
+  function yw609Plan(observation, guidance = [], now = Date.now()) {
+    const result = { state:'REVIEW_REQUIRED', reasons:[], actions:[], metrics:[], source:'No recorded observation', observedAt:null, serviceDate:null };
+    if (!observation?.id) {
+      result.state='EVIDENCE_MISSING';
+      result.reasons.push('Select a recorded property or route observation first.');
+      return result;
+    }
+    const observed = observation.observed_at ? Date.parse(observation.observed_at) : NaN;
+    result.observedAt = Number.isFinite(observed) ? new Date(observed).toISOString() : null;
+    result.serviceDate = observation.service_date || null;
+    result.source = observation.observation_source ? label(observation.observation_source) : 'Source not recorded';
+    const tags = new Set(Array.isArray(observation.condition_tags) ? observation.condition_tags : []);
+    const temp = yw609Number(observation.temperature_c), wind = yw609Number(observation.wind_kph), visibility = yw609Number(observation.visibility_km), snow = yw609Number(observation.snowfall_cm);
+    result.metrics=[['Temperature (°C)',temp],['Wind (km/h)',wind],['Visibility (km)',visibility],['Snowfall (cm)',snow]];
+    const substantive = [temp,wind,visibility,snow].some(x=>x!==null) || tags.size>0 ||
+      !!String(observation.weather_condition||'').trim() ||
+      ['saturated','frozen','snow_covered','icy','damp'].includes(observation.ground_state) ||
+      ['possible','observed','treated'].includes(observation.freezing_rain_ice_state) ||
+      ['watch','nearby','observed'].includes(observation.lightning_storm_state) ||
+      ['light','moderate','heavy','recent'].includes(observation.rain_state);
+    if (!Number.isFinite(observed) || observed > now || now-observed > YW609_MAX_AGE_MS || !substantive || !observation.observation_source || !/^\d{4}-\d{2}-\d{2}$/.test(observation.service_date||'')) {
+      result.state='EVIDENCE_MISSING_OR_STALE';
+      result.reasons.push('Missing, future-dated, incomplete or older-than-six-hour evidence. Obtain a current site observation and official forecast before planning.');
+    } else {
+      const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(now));
+      const parts=Object.fromEntries(today.map(p=>[p.type,p.value]));
+      const serviceToday=parts.year+'-'+parts.month+'-'+parts.day;
+      if (observation.service_date!==serviceToday) {
+        result.state='EVIDENCE_MISSING_OR_STALE';
+        result.reasons.push('Observation is not for today in Ontario; verify conditions again for the service date.');
+      }
+    }
+    const ice=['possible','observed','treated'].includes(observation.freezing_rain_ice_state)||observation.ground_state==='icy'||tags.has('freezing_rain_ice');
+    const storm=['watch','nearby','observed'].includes(observation.lightning_storm_state)||tags.has('lightning_storm');
+    const saturated=observation.ground_state==='saturated'||tags.has('saturated_ground');
+    const winter=observation.season_context==='winter'||observation.service_context==='snow_clearing_removal'||tags.has('snowfall')||ice||observation.ground_state==='snow_covered'||(snow!==null&&snow>0);
+    const hazard=ice||storm||saturated||tags.has('high_wind')||tags.has('visibility')||tags.has('heat')||tags.has('cold')||observation.rain_state==='heavy'||guidance.some(g=>String(g.observation_id)===String(observation.id)&&g.guidance_level==='restriction');
+    const decision=String(observation.decision_state||'').toLowerCase();
+    if (['blocked','postpone','reschedule'].includes(decision) || hazard) {
+      result.state='RESTRICTION_REVIEW';
+      result.reasons.push('Recorded restriction, hazardous condition or prior supervisor hold: review before any field activity. This advisory cannot clear it.');
+    }
+    if (winter) result.actions.push('Winter: verify contract snowfall trigger, driveway/lot dimensions, entrances, fire lanes, loading areas, pedestrian routes, snow stacking, visibility and available plow/de-icer equipment.');
+    if (ice) result.actions.push('Ice/freezing rain: inspect traction, refreeze risk and priority walkways; review treatment plan and supervisor restrictions.');
+    if (storm) result.actions.push('Storm/lightning: check official alerts and site safety process; do not infer a safe restart from this record.');
+    if (saturated) result.actions.push('Saturated ground: review rutting, drainage, excavation stability and lawn equipment access.');
+    if (observation.service_context==='mowing_landscaping') result.actions.push('Lawn and garden: inspect turf, soil moisture, irrigation, garden beds, equipment access and heat exposure.');
+    if (observation.service_context==='fall_cleanup'||observation.season_context==='fall') result.actions.push('Autumn: inspect wet leaves, slippery surfaces, blocked drains, wind exposure and collection capacity.');
+    if (observation.service_context==='general_outdoor') result.actions.push('Specialty outdoor work: review tree/overhead hazards, excavation and septic access, water facilities, equipment suitability and site-specific safety requirements.');
+    if (observation.season_context==='spring_summer') result.actions.push('Spring/summer: review thaw, rain, heat, irrigation and growth-related service timing.');
+    if (tags.has('high_wind')||tags.has('visibility')||tags.has('heat')||tags.has('cold')) result.actions.push('Review recorded exposure and visibility with the existing HSE process and service-specific equipment limits.');
+    if (!result.actions.length) result.actions.push('Confirm the site, service requirements, current weather and equipment before the supervisor reviews the work.');
+    if (!result.reasons.length) result.reasons.push('Recorded conditions available for planning only; no automatic weather clearance or dispatch decision.');
+    return result;
+  }
   function host(){
     const admin=$('admin'); if(!admin)return null;
     let el=$('weatherWorkability342'); if(el)return el;
@@ -30,6 +89,7 @@
       '<label>Decision<select id="wk342Decision"><option value="workable">Workable</option><option value="caution">Caution</option><option value="postpone">Postpone</option><option value="reschedule">Reschedule</option><option value="blocked">Blocked</option></select></label><label>Reason<textarea id="wk342Reason"></textarea></label>',
       '<div class="grid"><label>Proposed new start<input id="wk342Start" type="datetime-local"></label><label>Proposed new end<input id="wk342End" type="datetime-local"></label><label>Notification readiness<select id="wk342Notify"><option value="not_ready">Not ready</option><option value="ready">Ready</option><option value="not_needed">Not needed</option><option value="notified">Notified elsewhere</option></select></label></div>',
       '<button id="wk342SaveDecision" class="secondary" type="button">Record Supervisor Decision</button><button id="wk342Ready" class="secondary" type="button">Mark Notification Ready</button></div></div>',
+      '<div class="admin-panel-block" data-build="609" style="margin-top:14px"><h4>YW609 — Weather Intelligence &amp; Seasonal Operations</h4><p class="muted">Planning advisory for the selected recorded observation. Not a live forecast, automated dispatch, safety clearance or customer notification.</p><div id="yw609Plan" role="status" aria-live="polite" class="notice">Select a recorded observation.</div></div>',
       '<div id="wk342Status" class="notice" style="margin-top:10px;"></div>',
       '</div>'
     ].join('');
@@ -53,13 +113,17 @@
       $('wk342Rules').innerHTML=rules.length?rules.map(r=>'<div class="notice"><strong>'+esc(r.rule_name)+'</strong> · '+esc(label(r.guidance_level))+'<br><small>'+esc(label(r.service_context))+' · '+esc(label(r.condition_type))+' — '+esc(r.operator_guidance)+'</small></div>').join(''):'<p class="muted">No workability guidance.</p>';
       $('wk342Queue').innerHTML=queue.length?queue.map(q=>'<button type="button" class="notice" style="display:block;width:100%;text-align:left;margin:6px 0;" data-wk-observation="'+esc(q.id)+'"><strong>'+esc(q.site_name||q.route_name||q.observation_code)+'</strong> · '+esc(label(q.service_context))+'<br><small>'+esc(q.service_date)+' · '+esc(q.weather_condition||'No weather summary')+' · '+esc(q.workability_queue_status)+'</small></button>').join(''):'<p class="muted">No observations.</p>';
       const selected=queue.find(x=>String(x.id)===String(state.observationId))||queue[0];if(selected){state.observationId=String(selected.id);state.decisionId=String(selected.latest_decision_id||'');}
+      const plan=yw609Plan(selected,arr('workability_guidance'));
+      const metricText=plan.metrics.map(([name,value])=>esc(name)+': '+esc(value===null?'Not recorded':value)).join(' · ');
+      $('yw609Plan').innerHTML='<strong>'+esc(label(plan.state.toLowerCase()))+'</strong><p>Source: '+esc(plan.source)+' · Recorded: '+esc(plan.observedAt||'Not recorded')+' · Service date: '+esc(plan.serviceDate||'Not recorded')+'</p>'+
+        (metricText?'<p>'+metricText+'</p>':'')+'<ul>'+[...plan.reasons,...plan.actions].map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>';
       if(!selected){$('wk342Selected').innerHTML='<p class="muted">Select an observation.</p>';return;}
       const guidance=arr('workability_guidance').filter(g=>String(g.observation_id)===String(selected.id));
       $('wk342Selected').innerHTML='<div class="notice"><strong>'+esc(selected.observation_code)+'</strong> · '+esc(label(selected.service_context))+' · '+esc(label(selected.season_context))+'<br><small>Rain '+esc(selected.rain_state)+' · Ground '+esc(selected.ground_state)+' · Ice '+esc(selected.freezing_rain_ice_state)+' · Storm '+esc(selected.lightning_storm_state)+'</small></div>'+
         (guidance.length?guidance.map(g=>'<div class="notice"><strong>'+esc(g.rule_name)+'</strong> · '+esc(g.guidance_level)+'<br><small>'+esc(g.operator_guidance)+'</small></div>').join(''):'<p class="muted">No tagged guidance matched. Supervisor decision is still required.</p>')+
         (selected.decision_state?'<div class="notice"><strong>Latest decision:</strong> '+esc(label(selected.decision_state))+' · '+esc(selected.customer_notification_readiness)+'<br><small>'+esc(selected.decision_reason||'')+' · '+esc(selected.dispatch_application_status||'')+'</small></div>':'');
     }
-    async function load(){note('Loading weather/workability controls…');const r=await api.loadAdminDirectory({scope:'workability',limit:1500});if(!r?.ok)return note(r?.error||'Workability load failed.',true);state.data=r;render();note('Workability controls loaded. Supervisor decision remains required.');}
+    async function load(){note('Loading weather/workability controls…');const r=await api.loadAdminDirectory({scope:'workability',limit:1500});if(!r?.ok){state.data={};state.observationId='';state.decisionId='';render();return note(r?.error||'Workability load failed.',true);}state.data=r;render();note('Workability controls loaded. Supervisor decision remains required.');}
     async function manage(payload,msg){const r=await api.manageOperations(payload);if(!r?.ok)return note(r?.error||'Workability update failed.',true);if(payload.action==='workability_observation_save'&&r.record?.id)state.observationId=String(r.record.id);if(payload.action==='workability_decision_save'&&r.record?.id)state.decisionId=String(r.record.id);await load();note(msg);}
     $('wk342Refresh').onclick=load;
     $('wk342Queue').onclick=(e)=>{const b=e.target.closest('[data-wk-observation]');if(!b)return;state.observationId=b.getAttribute('data-wk-observation')||'';render();};
@@ -68,5 +132,5 @@
     $('wk342Ready').onclick=()=>{if(!state.decisionId)return note('Record or select a supervisor decision first.',true);manage({action:'workability_notification_readiness_save',decision_id:state.decisionId,readiness_state:'ready',channel_options:['email','phone','text'],readiness_note:'Customer notification is ready for an operator to send using the existing notification workflow.'},'Customer-notification readiness recorded; no notification was sent.');};
     await load();
   }
-  window.YWIWeatherWorkabilityUI={mount};
+  window.YWIWeatherWorkabilityUI={mount,yw609Plan};
 })();
