@@ -154,7 +154,16 @@ def main():
     manifest_path=f"{COMPANY}/manifests/{digest(payload)}.json"
     upload_one(manifest_path,payload,key,token,"application/json")
     print("Private staging complete; verified manifest "+manifest_path)
-    print("Canonical CRM/gallery publication is a separate acceptance step.")
+    def commit(kind, record):
+        reply=json.loads(api_request("/functions/v1/yw610-demo-import",key,token,json.dumps({"kind":kind,"payload":record},ensure_ascii=False).encode("utf-8")))
+        if reply.get("state") not in {"imported","already_imported"}: raise ValueError("Server canonical import not confirmed")
+        return reply["state"]
+    for prop in report["properties"]:
+        print(prop["property_id"]+": "+commit("property",prop),flush=True)
+    for i,(meta,_) in enumerate(items,1):
+        commit("image",meta)
+        if i%25==0 or i==len(items): print(f"Imported {i}/{len(items)} canonical/private catalogue image records",flush=True)
+    print("Canonical property/customer/zone and image import confirmed. Non-property image records are private catalog assets, not actual equipment or employee records.")
     return 0
 if __name__=="__main__":
     try: sys.exit(main())
