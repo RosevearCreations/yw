@@ -68,6 +68,13 @@ def prepare(root, mf):
                     if pid in props and props[pid]["customer_id"]!=cid: raise ValueError("Conflicting property/customer mapping")
                     props.setdefault(pid,{"property_id":pid,"customer_id":cid,"synthetic":True,"map_coordinates":None,"address":None})
                     if zone and zone.lower()!="whole property": zones[pid].add(zone.lower())
+                    # Original generator property reference prompts contain a fixed zone inventory.
+                    # Interpret only this specific clause; never evaluate any prompt or instruction.
+                    match=re.search(r"same fixed layout and boundaries;\s*([^.;]{1,350})\.",row.get("prompt") or "",re.I)
+                    if row["category"].strip().lower()=="properties" and match:
+                        for raw in match.group(1).split(","):
+                            z=raw.strip().lower()
+                            if 1<=len(z)<=80 and re.fullmatch(r"[a-z0-9 /&-]+",z) and z!="whole property": zones[pid].add(z)
                 if cid: customers.add(cid)
                 status=row["quality_review_status"].strip().lower()
                 if status not in APPROVED: raise ValueError("Image not explicitly approved: "+status)
@@ -82,13 +89,21 @@ def prepare(root, mf):
                 sha=digest(data)
                 if sha in content_hashes: raise ValueError("Duplicate image bytes")
                 content_hashes.add(sha)
-                clean={k:(v or "").strip() for k,v in row.items() if k and k!="prompt"}
+                allowed=REQUIRED|{"index","entity_id","filename","service_division","service_activity","equipment_identifier","employee_identifier","job_stage","camera_perspective","season","caption","alternative_text","seed","reference_id"}
+                clean={k:(v or "").strip() for k,v in row.items() if k in allowed}
                 clean.update({"image_id":key,"sha256":sha,"byte_count":len(data),"object_path":f"{COMPANY}/images/{key}/{sha}.webp","synthetic":True})
                 items.append((clean,path)); counts[clean["category"]]+=1
             except (ValueError,OSError,TypeError,AttributeError) as ex: errors.append({"line":i,"image_id":key,"reason":str(ex)})
     properties=[]
     for pid,prop in sorted(props.items()):
         prop["zones"]=[{"zone":z,**measure(pid,z)} for z in sorted(zones[pid])]
+        # Non-overlapping illustrative local plot, not a real aerial overlay.
+        cursor=0
+        for z in prop["zones"]:
+            if z["local_polygon_ft"]:
+                z["local_polygon_ft"]=[[x+cursor,y] for x,y in z["local_polygon_ft"]]
+                cursor+=z["length_ft"]+5
+        prop["geometry_status"]="illustrative_unregistered_not_surveyed"
         properties.append(prop)
     report={"project":"YW-IMG-001","company_id":COMPANY,"synthetic":True,"manifest":mf.name,"manifest_rows":len(ids),"approved_valid_images":len(items),"category_counts":dict(counts),"property_count":len(props),"customer_count":len(customers),"zone_count":sum(len(p["zones"]) for p in properties),"errors":errors,"properties":properties,"images":[m for m,_ in items],"limitations":["Numeric measurements are invented local rectangular fixtures, not measured or georeferenced.","Map coordinates, real addresses, site-level totals and unknown zones are left unset.","No live job, safety clearance, invoice, customer account or service activation is created."]}
     return report,items
