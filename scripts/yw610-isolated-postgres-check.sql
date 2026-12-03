@@ -13,6 +13,7 @@ create table public.profiles(id uuid primary key,is_active boolean);
 create table public.clients(id uuid primary key default gen_random_uuid(),client_code text unique,legal_name text,display_name text,notes text,province text);
 create table public.client_sites(id uuid primary key default gen_random_uuid(),client_id uuid references public.clients,site_code text,site_name text,province text,access_notes text,hazard_notes text);
 create table public.client_site_zones(id uuid primary key default gen_random_uuid(),client_site_id uuid references public.client_sites,zone_code text,zone_name text,zone_type text,approximate_area numeric,area_unit text,hazard_notes text,recurring_instructions text,unique(client_site_id,zone_code));
+create table public.ywi_602_zone_layouts(company_id uuid references public.ywi_companies,site_id uuid references public.client_sites,zone_id uuid references public.client_site_zones,x integer,y integer,w integer,h integer,updated_by uuid,primary key(company_id,site_id,zone_id),check(x>=0 and y>=0 and w>0 and h>0 and x+w<=10000 and y+h<=10000));
 create table public.client_site_photos(id uuid primary key default gen_random_uuid(),client_site_id uuid references public.client_sites,zone_id uuid references public.client_site_zones,photo_kind text,storage_bucket text,storage_path text,caption text,metadata jsonb);
 create table public.ywi_company_client_links_422(company_id uuid references public.ywi_companies,client_id uuid unique references public.clients,created_by uuid,primary key(company_id,client_id));
 create table public.ywi_company_site_links_422(company_id uuid,client_id uuid,client_site_id uuid unique references public.client_sites,created_by uuid,foreign key(company_id,client_id) references public.ywi_company_client_links_422);
@@ -65,6 +66,7 @@ end$$;
 reset role;
 do $$begin
  if (select count(*) from public.clients)<>1 or (select count(*) from public.client_sites)<>1 or (select count(*) from public.client_site_zones)<>1 or (select count(*) from public.client_site_photos)<>1 or (select count(*) from public.ywi_610_demo_records)<>4 then raise exception 'canonical cardinality failed';end if;
+ if (select count(*) from public.ywi_602_zone_layouts)<>1 then raise exception 'synthetic schematic placement missing';end if;
  if not exists(select 1 from public.client_site_photos p join public.client_site_zones z on p.zone_id=z.id and p.client_site_id=z.client_site_id where z.approximate_area=200 and p.metadata->>'synthetic'='true') then raise exception 'photo zone linkage failed';end if;
 end$$;
 rollback;
