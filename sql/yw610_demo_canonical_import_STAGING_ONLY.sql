@@ -21,7 +21,7 @@ returns jsonb language plpgsql security definer set search_path='' as $fn$
 declare
  company constant uuid:='03bcf48e-a4f5-4427-9aba-b0f91f39b16b';
  cust uuid; site uuid; zone_id uuid; photo uuid; old public.ywi_610_demo_records%rowtype;
- pid text; cid text; image_id text; z jsonb; zn text; zid text; typ text; l numeric; w numeric; a numeric; per numeric; obj text; sha text; existing jsonb;
+ pid text; cid text; image_id text; layout_x integer; layout_y integer; layout_w integer; layout_h integer; layout_count integer; layout_index integer:=0; z jsonb; zn text; zid text; typ text; l numeric; w numeric; a numeric; per numeric; obj text; sha text; existing jsonb;
 begin
  if p_actor is null or p_session is null or not exists(
  select 1 from public.ywi_companies c join auth.sessions s on s.user_id=c.owner_user_id
@@ -58,6 +58,7 @@ begin
   values(cust,'YW610-'||pid,'DEMO ONLY — '||pid,'ON','Fictional illustration; no verified address or geographic coordinates.','Not a surveyed property or safety assessment.') returning id into site;
   insert into public.ywi_company_site_links_422(company_id,client_id,client_site_id,created_by) values(company,cust,site,p_actor);
   insert into public.ywi_610_demo_records(company_id,kind,external_id,canonical_id,payload) values(company,'property',pid,site,p_payload);
+  select count(*) into layout_count from jsonb_array_elements(p_payload->'zones') j(value) where j.value->>'source'='synthetic_planning_fixture_not_measured';
   for z in select value from jsonb_array_elements(p_payload->'zones') loop
    zn:=z->>'zone';
    if zn is null or zn !~ '^[a-z0-9 /&-]{1,80}$' or jsonb_typeof(z) is distinct from 'object' then raise exception 'YW610 invalid zone';end if;
@@ -77,6 +78,16 @@ begin
    insert into public.client_site_zones(client_site_id,zone_code,zone_name,zone_type,approximate_area,area_unit,hazard_notes,recurring_instructions)
    values(site,'YW610-'||substr(md5(zid),1,20),zn,typ,a,'sq_ft','DEMO ONLY — no site safety assessment.',case when a is null then 'Dimensions unknown.' else 'Synthetic fixture: '||l||' ft x '||w||' ft; perimeter '||per||' ft. Not measured.' end) returning id into zone_id;
    insert into public.ywi_610_demo_records(company_id,kind,external_id,canonical_id,payload) values(company,'zone',zid,zone_id,z);
+   -- Explicit illustrative, non-surveyed map. A grid, not a georeferenced
+   -- aerial boundary; actual dimensions stay on the canonical zone record.
+   if a is not null then
+     layout_x:=100+((layout_index % 5)*1980);
+     layout_y:=100+((layout_index / 5)*(9800 / greatest(1,((layout_count+4)/5))));
+     layout_w:=1880;layout_h:=greatest(1,(9800/greatest(1,((layout_count+4)/5)))-100);
+     insert into public.ywi_602_zone_layouts(company_id,site_id,zone_id,x,y,w,h,updated_by)
+     values(company,site,zone_id,layout_x,layout_y,layout_w,layout_h,p_actor);
+     layout_index:=layout_index+1;
+   end if;
   end loop;
   return jsonb_build_object('state','imported','id',site);
  elsif p_kind='image' then
