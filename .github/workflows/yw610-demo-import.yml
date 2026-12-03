@@ -45,3 +45,15 @@ jobs:
           PGPORT: "5432"
           PGUSER: postgres
           PGDATABASE: yw610_ci
+  browser-folder:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: npm ci --no-audit --no-fund
+      - run: node --check js/yw610-folder-import.js && node --check js/yw602-workspace.js
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test --config=playwright.config.mjs tests/browser/yw610-folder-import.spec.mjs
+      - run: npm run build:vercel
