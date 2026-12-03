@@ -9,7 +9,7 @@ const MAX=10*1024*1024;
 const root=()=>Deno.env.get("SUPABASE_URL");
 const secret=()=>Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 const fail=(code:string)=>{throw new Error(code)};
-const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{"Cache-Control":"no-store"}});
+const ORIGINS=new Set(["https://yw-alpha.vercel.app","https://yardweasels.ca","https://www.yardweasels.ca"]);
 async function call(path:string, jwt:string, body?:unknown, raw=false){
  const r=await fetch(root()+path,{method:body===undefined?"GET":"POST",
  headers:{apikey:secret()!,"authorization":"Bearer "+jwt,...(body===undefined?{}:{"content-type":"application/json"})},
@@ -27,6 +27,11 @@ function claims(jwt:string){
  return JSON.parse(atob(part.padEnd(Math.ceil(part.length/4)*4,"=")));
 }
 Deno.serve(async(req)=>{
+ const origin=req.headers.get("origin");
+ if(origin&&!ORIGINS.has(origin))return new Response(null,{status:403});
+ const cors:Record<string,string>=origin?{"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Headers":"authorization, apikey, x-client-info, content-type","Access-Control-Allow-Methods":"POST, OPTIONS","Vary":"Origin"}:{};
+ const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{"Cache-Control":"no-store",...cors}});
+ if(req.method==="OPTIONS")return new Response(null,{status:204,headers:cors});
  if(req.method!=="POST")return json({error:"METHOD_NOT_ALLOWED"},405);
  try{
   if(!root()||!secret())fail("SERVER_CONFIGURATION_HOLD");
