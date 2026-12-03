@@ -21,3 +21,8 @@ test('YW610 rejects incomplete folder without any upload',async({page})=>{
  const error=await page.evaluate(async()=>{try{await window.YW610FolderImport.plan([]);}catch(e){return e.message;}});
  expect(error).toContain('import_manifest.csv missing');
 });
+
+test('YW610 uses the expanded 2000-image approved catalogue totals',async({page})=>{
+ await page.setContent('<section id="host"></section>');await page.addScriptTag({content:source});
+ expect(await page.evaluate(()=>({total:window.YW610FolderImport.total,counts:window.YW610FolderImport.expectedCounts}))).toEqual({total:2000,counts:{properties:600,services:880,equipment:320,operations:200}});
+});
