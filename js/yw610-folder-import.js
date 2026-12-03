@@ -60,7 +60,7 @@ async function plan(files,onProgress=()=>{}){
  const keys=['index','image_id','entity_id','category','filename','relative_path','company_identifier','property_identifier','customer_identifier','service_division','service_activity','property_zone','equipment_identifier','employee_identifier','job_stage','camera_perspective','season','caption','alternative_text','synthetic_image','seed','reference_id','quality_review_status','width','height'];
  for(const row of rows){
   const id=str(row.image_id),pid=str(row.property_identifier),cid=str(row.customer_identifier),category=str(row.category);
-  if(!ID.test(id)||ids.has(id)||!(category in EXPECT)||row.company_identifier!=='ROSEVEAR-LANDSCAPING-DEMO'||!['true','1','yes'].includes(str(row.synthetic_image).toLowerCase())||!approved.has(str(row.quality_review_status).toLowerCase()))throw Error('Invalid or unapproved image: '+id);
+  if(!ID.test(id)||ids.has(id)||!Object.hasOwn(EXPECT,category)||row.company_identifier!=='ROSEVEAR-LANDSCAPING-DEMO'||!['true','1','yes'].includes(str(row.synthetic_image).toLowerCase())||!approved.has(str(row.quality_review_status).toLowerCase()))throw Error('Invalid or unapproved image: '+id);
   if(pid&&!/^RL-P\d{3,4}$/.test(pid)||cid&&!/^RL-C\d{3,4}$/.test(cid)||pid&&!cid||category==='properties'&&!pid)throw Error('Invalid property/customer mapping: '+id);
   ids.add(id);counts[category]=(counts[category]||0)+1;
   const file=delivery(row,map),bytes=await file.arrayBuffer();
@@ -110,7 +110,7 @@ function mount(host,{getClient,allowed}){
   const current=()=>allowed()&&generation===epoch&&!stopped;
   function check(){if(!current())throw Error('Stopped safely. Select the same folder again to resume.');}
   try{
-   if(mode==='plan'){prepared=await plan(selected,n=>{check();progress.value=n;note.textContent='Validated '+n+' / 1,000 images';});check();note.textContent='Verified '+prepared.items.length+' images, '+prepared.properties.length+' properties and '+prepared.properties.reduce((n,p)=>n+p.zones.length,0)+' zones. Ready for authorized pilot.';return;}
+   if(mode==='plan'){const verified=await plan(selected,n=>{check();progress.value=n;note.textContent='Validated '+n+' / 1,000 images';});check();prepared=verified;note.textContent='Verified '+prepared.items.length+' images, '+prepared.properties.length+' properties and '+prepared.properties.reduce((n,p)=>n+p.zones.length,0)+' zones. Ready for authorized pilot.';return;}
    if(!prepared)throw Error('Validate the complete folder first.');
    const sb=getClient();if(!sb?.auth?.getUser||!sb?.rpc||!sb?.storage||!sb?.functions)throw Error('Sign in to Rosevear Landscaping first.');
    const identity=await sb.auth.getUser();check();
