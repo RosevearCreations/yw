@@ -16,7 +16,7 @@ REQUIRED={"image_id","relative_path","company_identifier","property_identifier",
 def digest(b): return hashlib.sha256(b).hexdigest()
 def manifest(root, explicit):
     if explicit: return Path(explicit).resolve()
-    candidates=[p for p in (root/"work"/"gallery_import",root/"work") if p.is_dir()]
+    candidates=[p for p in (root/"work"/"gallery_import_v2",root/"work"/"gallery_import",root/"work") if p.is_dir()]
     for d in candidates:
         for name in ("approved_manifest.csv","import_manifest.csv","gallery_manifest.csv","manifest.csv"):
             if (d/name).is_file(): return d/name
@@ -27,7 +27,7 @@ def find_image(root, mf, relative):
     rel=PurePosixPath(relative.replace("\\","/"))
     if rel.is_absolute() or ".." in rel.parts or ":" in relative or not rel.parts or rel.suffix.lower()!=".webp":
         raise ValueError("Unsafe or non-WebP relative path")
-    for base in (mf.parent,root/"work"/"gallery_import",root/"work"/"images",root/"work",root/"images",root):
+    for base in (mf.parent,root/"work"/"gallery_import_v2",root/"work"/"gallery_import",root/"work"/"images",root/"work",root/"images",root):
         base=base.resolve(); path=base.joinpath(*rel.parts).resolve()
         if not path.is_relative_to(base): raise ValueError("Path escaped local image root")
         if path.is_file(): return path
