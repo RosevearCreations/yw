@@ -2,7 +2,8 @@
  * All server writes are authenticated and independently verified. */
 (()=>{'use strict';
 const COMPANY='03bcf48e-a4f5-4427-9aba-b0f91f39b16b', BUCKET='yw610-rosevear-demo';
-const EXPECT={properties:480,services:280,equipment:160,operations:80};
+const EXPECT=Object.freeze({properties:600,services:880,equipment:320,operations:200});
+const TOTAL=Object.values(EXPECT).reduce((n,x)=>n+x,0);
 const ID=/^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/;
 const approved=new Set(['approved','accepted','ready_for_import','ready for import','reviewed_approved','auto_approved','auto-approved','exported']);
 const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
@@ -55,7 +56,7 @@ async function plan(files,onProgress=()=>{}){
  if(!mf)throw Error('import_manifest.csv missing. Select the approved gallery_import folder, not the generation folder.');
  if(mf.size>12*1024*1024)throw Error('Export CSV exceeds import limits');
  const rows=csv(await mf.text());
- if(rows.length!==1000)throw Error('Expected exactly 1,000 approved image rows; found '+rows.length);
+ if(rows.length!==TOTAL)throw Error('Expected exactly '+TOTAL.toLocaleString('en-CA')+' approved image rows; found '+rows.length);
  const ids=new Set(),hashes=new Set(),props=new Map(),counts={},items=[];
  const keys=['index','image_id','entity_id','category','filename','relative_path','company_identifier','property_identifier','customer_identifier','service_division','service_activity','property_zone','equipment_identifier','employee_identifier','job_stage','camera_perspective','season','caption','alternative_text','synthetic_image','seed','reference_id','quality_review_status','width','height'];
  for(const row of rows){
@@ -83,7 +84,7 @@ async function plan(files,onProgress=()=>{}){
   Object.assign(meta,{image_id:id,sha256:sha,byte_count:bytes.byteLength,object_path:COMPANY+'/images/'+id+'/'+sha+'.webp',synthetic:true});
   items.push({meta,file});if(items.length%25===0)onProgress(items.length);
  }
- if(Object.keys(EXPECT).some(k=>counts[k]!==EXPECT[k])||props.size!==30)throw Error('Unexpected approved catalogue cardinality');
+ if(Object.keys(EXPECT).some(k=>counts[k]!==EXPECT[k])||props.size<1||props.size>99)throw Error('Unexpected approved catalogue cardinality');
  const properties=[];
  for(const p of [...props.values()].sort((a,b)=>a.property_id.localeCompare(b.property_id))){
   let cursor=0;const zones=[];
@@ -98,7 +99,7 @@ function mount(host,{getClient,allowed}){
  if(host.dataset.yw610Mounted)return;host.dataset.yw610Mounted='1';
  let selected=[],prepared=null,running=false,stopped=false,epoch=0;
  const chooser=el('input');chooser.type='file';chooser.multiple=true;chooser.setAttribute('webkitdirectory','');
- const note=el('p','Choose the approved gallery_import folder.'),progress=el('progress');progress.max=1000;progress.value=0;note.setAttribute('role','status');note.setAttribute('aria-live','polite');
+ const note=el('p','Choose the approved gallery_import folder.'),progress=el('progress');progress.max=TOTAL;progress.value=0;note.setAttribute('role','status');note.setAttribute('aria-live','polite');
  const btn=(name,fn)=>{const b=el('button',name);b.type='button';b.addEventListener('click',fn);return b;};
  const preflight=btn('Validate complete folder',()=>run('plan')),pilot=btn('Run one-property pilot',()=>run('pilot')),bulk=btn('Import all approved images and property data',()=>run('bulk')),stop=btn('Stop after current record',()=>{stopped=true;});
  function controls(){chooser.disabled=running;preflight.disabled=running||!selected.length;pilot.disabled=running||!prepared;bulk.disabled=running||!prepared;stop.disabled=!running;}
@@ -110,7 +111,7 @@ function mount(host,{getClient,allowed}){
   const current=()=>allowed()&&generation===epoch&&!stopped;
   function check(){if(!current())throw Error('Stopped safely. Select the same folder again to resume.');}
   try{
-   if(mode==='plan'){const verified=await plan(selected,n=>{check();progress.value=n;note.textContent='Validated '+n+' / 1,000 images';});check();prepared=verified;note.textContent='Verified '+prepared.items.length+' images, '+prepared.properties.length+' properties and '+prepared.properties.reduce((n,p)=>n+p.zones.length,0)+' zones. Ready for authorized pilot.';return;}
+   if(mode==='plan'){progress.max=TOTAL;progress.value=0;const verified=await plan(selected,n=>{check();progress.value=n;note.textContent='Validated '+n+' / '+TOTAL.toLocaleString('en-CA')+' images';});check();prepared=verified;note.textContent='Verified '+prepared.items.length+' images, '+prepared.properties.length+' properties and '+prepared.properties.reduce((n,p)=>n+p.zones.length,0)+' zones. Ready for authorized pilot.';return;}
    if(!prepared)throw Error('Validate the complete folder first.');
    const sb=getClient();if(!sb?.auth?.getUser||!sb?.rpc||!sb?.storage||!sb?.functions)throw Error('Sign in to Rosevear Landscaping first.');
    const identity=await sb.auth.getUser();check();
@@ -147,5 +148,5 @@ function mount(host,{getClient,allowed}){
  host.append(el('h3','Rosevear Landscaping · bulk demonstration import'),el('p','Select the approved gallery_import folder. Fictional measurements are illustrative, not surveyed. Existing records are never overwritten.'),chooser,preflight,pilot,bulk,stop,progress,note);
  controls();return {reset};
 }
-window.YW610FolderImport={mount,csv,measurement,plan};
+window.YW610FolderImport={mount,csv,measurement,plan,expectedCounts:EXPECT,total:TOTAL};
 })();
