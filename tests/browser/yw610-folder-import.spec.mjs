@@ -28,7 +28,7 @@ test('YW610 uses the expanded 2000-image approved catalogue totals',async({page}
 });
 
 test('YW610 accepts actual V2 nested source receipt and rejects tampering or derivative substitution',async({page})=>{
- await page.goto('about:blank');await page.addScriptTag({content:source});
+ await page.route('https://yw610-fixture.invalid/',route=>route.fulfill({contentType:'text/html',body:'<p>fixture</p>'}));await page.goto('https://yw610-fixture.invalid/');await page.addScriptTag({content:source});
  const result=await page.evaluate(async()=>{
   const api=window.YW610FolderImport;
   const canvas=document.createElement('canvas');canvas.width=32;canvas.height=24;
