@@ -385,7 +385,7 @@
       }
       if (document.querySelector('script[data-ywi-build342-workability]')) return;
       const script=document.createElement('script');
-      script.src='/js/admin-weather-workability-ui.js?v=2026-09-23b342';
+      script.src='/js/admin-weather-workability-ui.js?v=2026-09-23b342&yw609=1';
       script.dataset.ywiBuild342Workability='1';
       script.addEventListener('load',()=>window.YWIWeatherWorkabilityUI?.mount?.({ api:window.YWIAPI }),{once:true});
       script.addEventListener('error',()=>console.warn('Build 342 weather/workability UI failed to load.'),{once:true});
