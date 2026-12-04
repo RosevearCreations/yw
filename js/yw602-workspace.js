@@ -8,7 +8,7 @@ const auth=()=>window.YWI_AUTH?.getState?.()||{};
 const roster=()=>window.YWIDualWorkspace?.ownedRoster?.()||[];
 const shell=()=>location.hash==='#sysop'&&window.YWIDualWorkspace?.isSysopVerified?.()===true;
 const company=()=>roster().find(c=>c.id===window.YW579Navigation?.snapshot?.()?.companyId);
-let portal=null,context='',selected='';
+let portal=null,importer=null,context='',selected='';
 const field=[['Landscaping','landscaping','Mowing, gardens and seasonal grounds care'],['Snow services','snow','Snow clearing and plowing'],['Construction','construction','Site grading and project work'],['Arboriculture','arboriculture','Tree care and maintenance'],['Septic','septic','Inspection and service'],['Ponds and parks','parks','Aquatic and recreational facilities']];
 const control=[['Tenant management','tenants','Company enrollment and subscription administration'],['System health','health','Verified technical observations and support'],['Release control','release','Protected deployments and exception tracking'],['Privacy & support','support','Scoped diagnostics, not private company records']];
 function gallery(host,items,mode){
@@ -28,6 +28,8 @@ function init(){
  if(ch&&!$('yw602CompanyHome')){
   const area=make('section');area.id='yw602CompanyHome';area.className='yw602-company-home';area.hidden=true;
   area.append(make('h3','Rosevear Landscaping · example contractor'),make('p','Demonstrating how an outdoor service contractor uses Yard Workers.'));gallery(area,field,'company');ch.after(area);
+  const bulk=make('section');bulk.id='yw610OwnerImport';bulk.className='yw602-property-panel';bulk.hidden=true;area.after(bulk);
+  importer=window.YW610FolderImport?.mount(bulk,{getClient:()=>window.YWI_SB||window._sb,allowed:()=>auth().isAuthenticated===true&&!shell()&&location.hash==='#company'&&(company()?.id||selected||(roster().length===1?roster()[0].id:null))==='03bcf48e-a4f5-4427-9aba-b0f91f39b16b'});
   const panel=make('section');panel.id='yw602OwnerPortal';panel.className='yw602-property-panel';panel.hidden=true;area.after(panel);
   portal=window.YW602PropertyPortal?.mount(panel,{getClient:()=>window.YWI_SB||window._sb,allowed:()=>auth().isAuthenticated===true&&!shell()&&location.hash==='#company'&&roster().length>0,companyOnly:true,companyId:()=>company()?.id||selected||(roster().length===1?roster()[0].id:null)});
  }
@@ -43,12 +45,13 @@ function sync(){
  const c=company()||roster().find(x=>x.id===selected)||(roster().length===1?roster()[0]:null);
  const identity=String(a.profile?.full_name||a.user?.email||'Signed-in account');
  const next=!signed?'guest':isShell?'shell:'+a.user.id:'company:'+a.user.id+':'+(c?.id||'');
- if(next!==context){portal?.reset();context=next;}
+ if(next!==context){portal?.reset();importer?.reset();context=next;}
  const band=$('yw602Context');if(band){band.hidden=!signed;band.className=isShell?'yw602-context shell':'yw602-context company';band.replaceChildren(make('strong',isShell?'YARD WORKERS SHELL · SaaS provider':c?c.name+' · Company workspace':'COMPANY WORKSPACE · select an authorized company'),make('span',identity+' · '+(isShell?'Verified Sysop':String(a.roleLabel||a.role||'Account'))));}
  root.dataset.yw602Mode=!signed?'guest':isShell?'shell':'company';
  if($('workspace550CompanyLink'))$('workspace550CompanyLink').textContent='Company workspaces';
  if($('workspace550SysopLink'))$('workspace550SysopLink').textContent='Yard Workers Shell';
  if($('yw602CompanyHome'))$('yw602CompanyHome').hidden=!(signed&&!isShell&&location.hash==='#company'&&c?.name==='Rosevear Landscaping');
+ if($('yw610OwnerImport'))$('yw610OwnerImport').hidden=!(signed&&!isShell&&location.hash==='#company'&&c?.id==='03bcf48e-a4f5-4427-9aba-b0f91f39b16b');
  if($('yw602OwnerPortal'))$('yw602OwnerPortal').hidden=!(signed&&!isShell&&location.hash==='#company'&&c);
  if($('yw602ShellGallery'))$('yw602ShellGallery').hidden=!isShell;
  if($('yw579ModuleTier'))$('yw579ModuleTier').inert=isShell;
