@@ -33,12 +33,31 @@ function fileMap(list){
  }return map;
 }
 function pathOf(v){const p=str(v).replaceAll('\\','/');if(!p||p.startsWith('/')||p.includes(':')||p.split('/').some(x=>!x||x==='..')||!p.toLowerCase().endsWith('.webp'))return null;return p;}
-function delivery(row,map){
- for(const v of [row.delivery_webp_path,row.delivery_path,row.webp_path,row.relative_path]){
-  const p=pathOf(v);if(!p)continue;
-  for(const key of [p,p.replace(/^work\/gallery_import(?:_v2)?\//,''),p.replace(/^gallery_import(?:_v2)?\//,'')])if(map.has(key))return map.get(key);
+function sourceReceipt(row){
+ const id=row.image_id;
+ const flat=[row.delivery_sha256,row.webp_sha256,row.delivery_webp_sha256,row.sha256].map(v=>str(v).toLowerCase()).filter(Boolean);
+ const paths=[row.delivery_webp_path,row.delivery_path,row.webp_path,row.relative_path].filter(v=>str(v));
+ const normalized=v=>{const p=pathOf(v);return p&&p.replace(/^(?:work\/)?gallery_import(?:_v2)?\//,'');};
+ if(str(row.source)){
+  let s;try{s=JSON.parse(row.source);}catch{throw Error('Invalid V2 source receipt: '+id);}
+  const path=normalized(s?.path),sha=str(s?.sha256).toLowerCase();
+  if(!path||!/^[a-f0-9]{64}$/.test(sha)||flat.some(h=>h!==sha)||paths.some(p=>normalized(p)!==path)||!Number.isSafeInteger(s.byte_size)||s.byte_size<1||s.byte_size>10485760||!Number.isSafeInteger(s.width)||!Number.isSafeInteger(s.height)||s.width<1||s.height<1||s.width!==Number(row.width)||s.height!==Number(row.height))throw Error('Conflicting or incomplete V2 source receipt: '+id);
+  return {path,sha,bytes:s.byte_size};
  }
- throw Error('Missing declared delivery WebP: '+row.image_id);
+ const path=normalized(paths[0]),sha=flat[0];
+ if(!path||!/^[a-f0-9]{64}$/.test(sha||'')||flat.some(h=>h!==sha))throw Error('Reviewed delivery checksum missing or mismatched: '+id);
+ return {path,sha,bytes:null};
+}
+async function verifyDelivery(row,map){
+ const receipt=sourceReceipt(row),file=map.get(receipt.path);
+ if(!file)throw Error('Missing declared delivery WebP: '+row.image_id);
+ if(file.size<1||file.size>10485760||(receipt.bytes!==null&&file.size!==receipt.bytes))throw Error('Reviewed delivery byte size mismatched: '+row.image_id);
+ const bytes=await file.arrayBuffer(),a=new Uint8Array(bytes),sha=await hash(bytes);
+ if(String.fromCharCode(...a.slice(0,4))!=='RIFF'||String.fromCharCode(...a.slice(8,12))!=='WEBP')throw Error('Invalid WebP bytes: '+row.image_id);
+ if(sha!==receipt.sha)throw Error('Reviewed delivery checksum missing or mismatched: '+row.image_id);
+ const bitmap=await createImageBitmap(file);const sizeOK=bitmap.width===Number(row.width)&&bitmap.height===Number(row.height);bitmap.close();
+ if(!sizeOK)throw Error('Image dimensions differ from approved manifest: '+row.image_id);
+ return {file,sha,byteCount:bytes.byteLength};
 }
 async function measurement(pid,z){
  const n=parseInt((await hash(new TextEncoder().encode(pid+'|'+z))).slice(0,8),16);let l,w;
@@ -58,20 +77,14 @@ async function plan(files,onProgress=()=>{}){
  const rows=csv(await mf.text());
  if(rows.length!==TOTAL)throw Error('Expected exactly '+TOTAL.toLocaleString('en-CA')+' approved image rows; found '+rows.length);
  const ids=new Set(),hashes=new Set(),props=new Map(),counts={},items=[];
- const keys=['index','image_id','entity_id','category','filename','relative_path','company_identifier','property_identifier','customer_identifier','service_division','service_activity','property_zone','equipment_identifier','employee_identifier','job_stage','camera_perspective','season','caption','alternative_text','synthetic_image','seed','reference_id','quality_review_status','width','height'];
+ const keys=['index','image_id','entity_id','category','filename','relative_path','company_identifier','property_identifier','customer_identifier','service_division','service_activity','property_zone','equipment_identifier','employee_identifier','job_stage','camera_perspective','season','caption','alternative_text','synthetic_image','seed','reference_id','quality_review_status','width','height','tier','phase','scale','site_context','scenario_id','measurement_note','workflow_use','service_zone_hint','generation_seed','native_width','native_height','delivery_resampled'];
  for(const row of rows){
   const id=str(row.image_id),pid=str(row.property_identifier),cid=str(row.customer_identifier),category=str(row.category);
   if(!ID.test(id)||ids.has(id)||!Object.hasOwn(EXPECT,category)||row.company_identifier!=='ROSEVEAR-LANDSCAPING-DEMO'||!['true','1','yes'].includes(str(row.synthetic_image).toLowerCase())||!approved.has(str(row.quality_review_status).toLowerCase()))throw Error('Invalid or unapproved image: '+id);
   if(pid&&!/^RL-P\d{3,4}$/.test(pid)||cid&&!/^RL-C\d{3,4}$/.test(cid)||pid&&!cid||category==='properties'&&!pid)throw Error('Invalid property/customer mapping: '+id);
   ids.add(id);counts[category]=(counts[category]||0)+1;
-  const file=delivery(row,map),bytes=await file.arrayBuffer();
-  if(!bytes.byteLength||bytes.byteLength>10485760)throw Error('Invalid image size: '+id);
-  const a=new Uint8Array(bytes),sha=await hash(bytes);
-  if(String.fromCharCode(...a.slice(0,4))!=='RIFF'||String.fromCharCode(...a.slice(8,12))!=='WEBP'||hashes.has(sha))throw Error('Invalid or duplicate WebP bytes: '+id);
-  const expected=str(row.delivery_sha256||row.webp_sha256||row.delivery_webp_sha256||row.sha256).toLowerCase();
-  if(!/^[a-f0-9]{64}$/.test(expected)||sha!==expected)throw Error('Reviewed delivery checksum missing or mismatched: '+id);
-  const bitmap=await createImageBitmap(file);const sizeOK=bitmap.width===Number(row.width)&&bitmap.height===Number(row.height);bitmap.close();
-  if(!sizeOK)throw Error('Image dimensions differ from approved manifest: '+id);
+  const {file,sha,byteCount}=await verifyDelivery(row,map);
+  if(hashes.has(sha))throw Error('Duplicate WebP bytes: '+id);
   hashes.add(sha);
   if(pid){
    if(!props.has(pid))props.set(pid,{property_id:pid,customer_id:cid,synthetic:true,map_coordinates:null,address:null,geometry_status:'illustrative_unregistered_not_surveyed',zones:new Set()});
@@ -81,7 +94,7 @@ async function plan(files,onProgress=()=>{}){
    if(category==='properties'&&match)for(const v of match[1].split(',')){const z=v.trim().toLowerCase();if(/^[a-z0-9 /&-]{1,80}$/.test(z)&&z!=='whole property')p.zones.add(z);}
   }
   const meta=Object.fromEntries(keys.filter(k=>Object.hasOwn(row,k)).map(k=>[k,str(row[k])]));
-  Object.assign(meta,{image_id:id,sha256:sha,byte_count:bytes.byteLength,object_path:COMPANY+'/images/'+id+'/'+sha+'.webp',synthetic:true});
+  Object.assign(meta,{image_id:id,sha256:sha,byte_count:byteCount,object_path:COMPANY+'/images/'+id+'/'+sha+'.webp',synthetic:true});
   items.push({meta,file});if(items.length%25===0)onProgress(items.length);
  }
  if(Object.keys(EXPECT).some(k=>counts[k]!==EXPECT[k])||props.size<1||props.size>99)throw Error('Unexpected approved catalogue cardinality');
@@ -148,5 +161,5 @@ function mount(host,{getClient,allowed}){
  host.append(el('h3','Rosevear Landscaping · bulk demonstration import'),el('p','Select the approved gallery_import_v2 folder. Fictional measurements are illustrative, not surveyed. Existing records are never overwritten.'),chooser,preflight,pilot,bulk,stop,progress,note);
  controls();return {reset};
 }
-window.YW610FolderImport={mount,csv,measurement,plan,expectedCounts:EXPECT,total:TOTAL};
+window.YW610FolderImport={mount,csv,measurement,plan,sourceReceipt,verifyDelivery,expectedCounts:EXPECT,total:TOTAL};
 })();
