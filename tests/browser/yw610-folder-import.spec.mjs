@@ -73,3 +73,13 @@ test('owner can enroll authenticator and verify without importing any records',a
  await expect(page.getByRole('img',{name:/private setup QR/})).toBeHidden();
  expect(await page.evaluate(()=>window.__mfaCalls)).toEqual(['enroll','verify']);
 });
+
+test('Owner is a distinct display role without global administrator or supervisor access',async({page})=>{
+ await page.setContent('<p>role fixture</p>');
+ await page.addScriptTag({content:fs.readFileSync('js/security.js','utf8')});
+ const result=await page.evaluate(()=>{
+  const s=window.YWISecurity;
+  return {label:s.getRoleLabel('owner'),rank:s.roleRank('owner'),employeeRank:s.roleRank('employee'),admin:s.canManageAdminDirectory('owner'),sysop:s.canViewSection('sysop','owner'),finance:s.getModuleAccess('finance','owner'),jobs:s.getModuleAccess('jobs','owner')};
+ });
+ expect(result).toEqual({label:'Owner',rank:10,employeeRank:10,admin:false,sysop:false,finance:'hidden',jobs:'create'});
+});
