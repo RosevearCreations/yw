@@ -11,6 +11,7 @@
   const ROLE_RANK = {
     worker: 10,
     employee: 10,
+    owner: 10,
     staff: 15,
     onsite_admin: 18,
     site_leader: 20,
@@ -47,6 +48,7 @@
 
   const ROLE_MODULE_DEFAULTS = {
     employee: { safety: 'create', finance: 'hidden', jobs: 'create', admin: 'hidden' },
+    owner: { safety: 'create', finance: 'hidden', jobs: 'create', admin: 'hidden' },
     onsite_admin: { safety: 'create', finance: 'hidden', jobs: 'create', admin: 'hidden' },
     site_leader: { safety: 'approve', finance: 'hidden', jobs: 'approve', admin: 'hidden' },
     supervisor: { safety: 'approve', finance: 'view', jobs: 'approve', admin: 'hidden' },
@@ -146,7 +148,7 @@
 
   function getRoleLabel(role) {
     const labels = {
-      worker: 'Employee', employee: 'Employee', staff: 'Employee', onsite_admin: 'Onsite Admin', site_leader: 'Site Leader',
+      owner: 'Owner', worker: 'Employee', employee: 'Employee', staff: 'Employee', onsite_admin: 'Onsite Admin', site_leader: 'Site Leader',
       supervisor: 'Supervisor', hse: 'HSE', job_admin: 'Job Admin', admin: 'Admin'
     };
     return labels[normalizeRole(role)] || 'Employee';
