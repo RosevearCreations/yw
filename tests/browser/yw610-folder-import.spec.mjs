@@ -9,7 +9,7 @@ test('YW610 folder controls validate before any authenticated import',async({pag
  await expect(page.getByRole('button',{name:'Import all approved images and property data'})).toBeDisabled();
  expect(await page.evaluate(()=>window.__calls)).toBe(0);
  await page.evaluate(()=>window.__importer.reset());
- await expect(page.getByRole('status')).toContainText('Workspace changed');
+ await expect(page.getByRole('status').last()).toContainText('Workspace changed');
 });
 test('YW610 CSV parser preserves quoted manifest columns',async({page})=>{
  await page.setContent('<p>fixture</p>');await page.addScriptTag({content:source});
@@ -50,4 +50,26 @@ test('YW610 accepts actual V2 nested source receipt and rejects tampering or der
   return {ok:verified.sha===sha&&verified.byteCount===file.size,rejected};
  });
  expect(result).toEqual({ok:true,rejected:[true,true,true,true,true]});
+});
+
+test('owner can enroll authenticator and verify without importing any records',async({page})=>{
+ await page.setContent('<section id="host"></section>');await page.addScriptTag({content:source});
+ await page.evaluate(()=>{
+  let aal='aal1',verified=false;
+  window.__mfaCalls=[];
+  const client={auth:{getUser:async()=>({data:{user:{id:'fixture-owner'}}}),mfa:{
+   getAuthenticatorAssuranceLevel:async()=>({data:{currentLevel:aal}}),
+   listFactors:async()=>({data:{totp:verified?[{id:'fixture-factor',status:'verified'}]:[]}}),
+   enroll:async()=>{window.__mfaCalls.push('enroll');return {data:{id:'fixture-factor',totp:{qr_code:'data:image/svg+xml;utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%2F%3E'}}};},
+   challengeAndVerify:async({factorId,code})=>{if(factorId!=='fixture-factor'||code!=='123456')return {error:{message:'rejected'}};window.__mfaCalls.push('verify');aal='aal2';verified=true;return {data:{}};}
+  }},rpc:async()=>{window.__mfaCalls.push('import');throw Error('not permitted during enrollment');}};
+  window.YW610FolderImport.mount(document.querySelector('#host'),{getClient:()=>client,allowed:()=>true});
+ });
+ await page.getByRole('button',{name:'Set up or verify two-factor authentication'}).click();
+ await expect(page.getByRole('img',{name:/private setup QR/})).toBeVisible();
+ await page.getByRole('textbox',{name:'Six-digit authenticator code'}).fill('123456');
+ await page.getByRole('button',{name:'Verify authenticator code'}).click();
+ await expect(page.getByText(/Two-factor session verified/)).toBeVisible();
+ await expect(page.getByRole('img',{name:/private setup QR/})).toBeHidden();
+ expect(await page.evaluate(()=>window.__mfaCalls)).toEqual(['enroll','verify']);
 });
