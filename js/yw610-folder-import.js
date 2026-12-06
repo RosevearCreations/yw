@@ -151,12 +151,12 @@ function mount(host,{getClient,allowed}){
     const enrollment=await mfa.enroll({factorType:'totp',friendlyName:'Yard Workers '+new Date().toISOString()});if(!active())return;
     if(enrollment.error||!enrollment.data?.id)throw Error('Authenticator enrollment failed. Check that TOTP enrollment is enabled in Yard Workers Supabase Auth.');
     const image=enrollment.data?.totp?.qr_code;
-    if(typeof image!=='string'||!/^data:image\\/svg\\+xml(?:;base64)?,/i.test(image))throw Error('Provider did not return a usable authenticator QR code. No import attempted.');
+    if(typeof image!=='string'||!/^data:image\/svg\+xml(?:;base64|;utf-8|;charset=utf-8)?,/i.test(image))throw Error('Provider did not return a usable authenticator QR code. No import attempted.');
     pendingFactor=enrollment.data.id;mfaActor=actor;qr.src=image;qr.hidden=false;
     securityStatus.textContent='Scan this QR code with your authenticator app, then enter the six-digit code. Keep the QR code private.';showMfaCode();return;
    }
    if(!pendingFactor||mfaActor!==actor)throw Error('Account changed. Start verification again.');
-   const value=code.value.trim();if(!/^\\d{6}$/.test(value))throw Error('Enter the current six-digit authenticator code.');
+   const value=code.value.trim();if(!/^\d{6}$/.test(value))throw Error('Enter the current six-digit authenticator code.');
    const result=await mfa.challengeAndVerify({factorId:pendingFactor,code:value});
    code.value='';if(!active())return;
    if(result.error)throw Error('Authenticator code was rejected. Use a fresh code and try again.');
