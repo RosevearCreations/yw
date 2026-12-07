@@ -909,6 +909,7 @@
     return '<button type="button" class="secondary" data-crew-action="' + crewEscape(action) + '" data-crew-index="' + index + '"' + (enabled ? '' : ' disabled') + '>' + crewEscape(label) + '</button>';
   }
 
+  const protectionReceipts611=new Map();
   function crewActionMarkup(row, index) {
     const caps = state.crewContext?.capabilities || {};
     const online = navigator.onLine !== false;
@@ -924,6 +925,7 @@
       buttons.push(crewActionButton(pending && state.crewPendingAction.includes(String(row?.dispatch?.id||'')) ? 'Saving…' : (inProgress ? 'Finish Visit' : 'Start Visit'),inProgress ? 'finish_visit' : 'start_visit',index,online && !pending));
       buttons.push(crewActionButton('Production Qty','quantity',index,online && !pending && !!session?.id));
     }
+    if (window.YW611Protection && row?.dispatch?.id) buttons.push(crewActionButton('Check protected zones','protection_check',index,online && !pending));
     if (caps.live_update) buttons.push(crewActionButton('Live Update','live_update',index,online));
     if (caps.execution_proof) buttons.push(crewActionButton('Execution Proof','execution_proof',index,online));
     if (caps.deficiency_rework) buttons.push(crewActionButton('Deficiency / Rework','deficiency',index,online));
@@ -1061,6 +1063,21 @@
     if (action === 'equipment') return router()?.showSection?.('equipment');
     const workOrderId = row?.work_order?.id || row?.dispatch?.work_order_id || '';
     try {
+      if(action==='protection_check'){
+        if(state.crewPendingAction) return;
+        const dispatchId=row?.dispatch?.id,epoch=state.crewAuthEpoch;
+        if(!window.YW611Protection||!dispatchId||navigator.onLine===false)throw new Error('Reconnect and refresh the current protected zones before starting.');
+        state.crewPendingAction='protection:'+dispatchId;renderMobileCrewApp();
+        try{
+          const receipt=await window.YW611Protection.crewCheck(window.YWI_SB||window._sb,dispatchId,protectionReceipts611.get(dispatchId));
+          if(epoch!==state.crewAuthEpoch)return;
+          protectionReceipts611.set(dispatchId,receipt.revision_token);
+          const restrictions=receipt.restrictions.filter(x=>x.applies===true).map(x=>String(x.zone)+' (revision '+x.revision+'): '+String(x.reason)+(x.layout_revision!==x.current_layout_revision?' — boundary changed':''));
+          state.crewActionStatus=(receipt.changed?'Protection revision changed. Discard prior instructions. ':'Current protection verified. ')+(receipt.visit_on_hold?'HOLD — '+(restrictions.join('; ')||'Owner review required'):'No current restriction on this visit. Other safety and release checks still apply.');
+          state.crewError='';
+        }finally{if(epoch===state.crewAuthEpoch){state.crewPendingAction='';renderMobileCrewApp();}}
+        return;
+      }
       if (action==='rework_history' || action==='rework_ack') {
         if (!crewReworkRequired(row) || !row?.closeout?.id || !row.closeout.rejected_at || !row.closeout.rejection_reason)
           throw new Error('Refresh the current supervisor instructions before acknowledging.');
@@ -1343,6 +1360,7 @@
     window.addEventListener('offline', render);
     document.addEventListener('ywi:auth-changed', () => {
       state.crewAuthEpoch += 1;
+      protectionReceipts611.clear();
       for (const draft of Object.values(state.crewPhotoDrafts)) for (const item of draft.files||[]) try{URL.revokeObjectURL(item.url);}catch{}
       state.crewPhotoDrafts=Object.create(null);state.crewPhotoReview=Object.create(null);state.crewReworkHistory=Object.create(null);
       state.crewContext=null; state.crewLoadedAt=0; state.crewLoading=false;

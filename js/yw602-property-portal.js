@@ -86,6 +86,11 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
   }
   if(map.childElementCount)body.append(map);else body.append(el('p','No map geometry has been published for this property.'));
   body.append(label('Property zone',zoneSelect));
+  if(role==='owner'&&window.YW611Protection){
+   const protection=el('section');body.append(protection);
+   const g=generation,id=actor,p=selected;
+   window.YW611Protection.mount(protection,{getClient,allowed:()=>current(g,id)&&selected===p,companyId:p.company_id,siteId:p.site_id});
+  }
   if(role==='owner'){
    const customers=Array.isArray(data.customers)?data.customers.filter(c=>uuid(c.id)&&typeof c.label==='string').slice(0,100):[];
    const showCode=r=>{

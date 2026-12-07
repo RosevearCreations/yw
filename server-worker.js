@@ -10,7 +10,8 @@
 
 // Build 361 cache provenance: const CACHE_NAME = 'ywi-shell-v2026-09-30b361';
 // Build 374 cache provenance: const CACHE_NAME = 'ywi-shell-v2026-10-08b374';
-const CACHE_NAME = 'ywi-shell-v2026-10-12b388';
+// Build 388 cache provenance: const CACHE_NAME = 'ywi-shell-v2026-10-12b388';
+const CACHE_NAME = 'ywi-shell-v20261206b611';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -26,7 +27,7 @@ const APP_SHELL = [
   '/js/router.js',
   '/js/module-nav.js',
   '/js/mobile-menu.js',
-  '/js/mobile-today.js',
+  '/js/mobile-today.js?v=20261206b611',
   '/js/mobile-form-helper.js',
   '/js/app-config.js',
   '/js/workspace-organization.js',

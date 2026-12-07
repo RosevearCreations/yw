@@ -1,0 +1,68 @@
+\set ON_ERROR_STOP on
+-- Disposable database only. No production data or credentials.
+create role anon nologin;
+create role authenticated nologin;
+create role service_role nologin bypassrls;
+create schema auth;
+create schema extensions;
+create extension pgcrypto with schema extensions;
+create schema yw602_private;
+revoke all on schema yw602_private from public;
+create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('test.uid',true),'')::uuid$$;
+create function auth.jwt() returns jsonb language sql stable as $$select coalesce(nullif(current_setting('test.jwt',true),''),'{}')::jsonb$$;
+create table auth.sessions(id uuid primary key,user_id uuid,not_after timestamptz);
+create table public.profiles(id uuid primary key,is_active boolean);
+create table public.ywi_companies(id uuid primary key,owner_user_id uuid);
+create table public.client_sites(id uuid primary key,company_id uuid,is_active boolean);
+create table public.client_site_zones(id uuid primary key,client_site_id uuid,zone_name text,is_active boolean);
+create table public.ywi_602_zone_layouts(company_id uuid,site_id uuid,zone_id uuid,revision integer,primary key(company_id,site_id,zone_id));
+create table public.work_orders(id uuid primary key,company_id uuid,client_site_id uuid,work_order_number text);
+create table public.dispatch_schedule_items(id uuid primary key,work_order_id uuid,client_site_id uuid,schedule_status text,scheduled_start timestamptz,scheduled_end timestamptz,lead_profile_id uuid,assigned_supervisor_profile_id uuid,assigned_crew_profile_ids jsonb,crew_id uuid);
+create table public.crew_members(crew_id uuid,profile_id uuid,membership_status text,active_from date,active_until date);
+create table public.job_sessions(id uuid primary key default gen_random_uuid(),work_order_id uuid,dispatch_schedule_item_id uuid,session_status text);
+create function yw602_private.dispatch_site_owned_608(uuid,uuid) returns boolean language sql stable as $$select exists(select 1 from public.client_sites where company_id=$1 and id=$2 and is_active)$$;
+grant usage on schema auth to authenticated;
+insert into public.profiles values('10000000-0000-4000-8000-000000000001',true),('10000000-0000-4000-8000-000000000002',true),('10000000-0000-4000-8000-000000000003',true);
+insert into auth.sessions values('20000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',now()+interval '1 day');
+insert into public.ywi_companies values('30000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001');
+insert into public.client_sites values('40000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001',true);
+insert into public.client_site_zones values('50000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001','New turf',true);
+insert into public.ywi_602_zone_layouts values('30000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001','50000000-0000-4000-8000-000000000001',1);
+insert into public.work_orders values('60000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001','TEST-ONLY');
+insert into public.dispatch_schedule_items select ('70000000-0000-4000-8000-00000000000'||n)::uuid,'60000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001','scheduled',now()+n*interval '1 day',now()+n*interval '1 day'+interval '1 hour','10000000-0000-4000-8000-000000000002',null,'[]',null from generate_series(1,3)n;
+\ir ../sql/yw611_property_protection.sql
+begin;
+select set_config('test.uid','10000000-0000-4000-8000-000000000001',true);
+select set_config('test.jwt','{"aal":"aal2","session_id":"20000000-0000-4000-8000-000000000001"}',true);
+do $$declare p jsonb:='{"company_id":"30000000-0000-4000-8000-000000000001","site_id":"40000000-0000-4000-8000-000000000001","zone_id":"50000000-0000-4000-8000-000000000001","visit_one":"70000000-0000-4000-8000-000000000001","visit_two":"70000000-0000-4000-8000-000000000002","expected_revision":0,"layout_revision":1,"category":"new_turf","reason":"Protect newly laid turf","confirmed":true,"operation_id":"80000000-0000-4000-8000-000000000001"}'; r jsonb; token text; d uuid;
+begin
+ if has_table_privilege('authenticated','public.ywi_611_protection_revisions','INSERT') or has_function_privilege('anon','public.ywi_611_owner_protection(text,jsonb)','EXECUTE') then raise exception 'direct write or anon access';end if;
+ perform set_config('test.jwt','{"aal":"aal1"}',true);
+ begin perform public.ywi_611_owner_protection('restrict',p);raise exception 'AAL1 accepted';exception when insufficient_privilege then null;end;
+ perform set_config('test.jwt','{"aal":"aal2","session_id":"20000000-0000-4000-8000-000000000001"}',true);
+ r:=public.ywi_611_owner_protection('restrict',p);
+ if r->>'revision'<>'1' then raise exception 'first revision missing';end if;
+ r:=public.ywi_611_owner_protection('restrict',p);
+ if r->>'replayed'<>'true' then raise exception 'retry not idempotent';end if;
+ begin perform public.ywi_611_owner_protection('restrict',p||'{"operation_id":"80000000-0000-4000-8000-000000000002"}');raise exception 'stale accepted';exception when check_violation then null;end;
+ foreach d in array array['70000000-0000-4000-8000-000000000001'::uuid,'70000000-0000-4000-8000-000000000002'::uuid] loop
+  begin insert into public.job_sessions(work_order_id,dispatch_schedule_item_id,session_status) values('60000000-0000-4000-8000-000000000001',d,'in_progress');raise exception 'restricted visit started';exception when check_violation then null;end;
+ end loop;
+ insert into public.job_sessions(work_order_id,dispatch_schedule_item_id,session_status) values('60000000-0000-4000-8000-000000000001','70000000-0000-4000-8000-000000000003','in_progress');
+ perform set_config('test.uid','10000000-0000-4000-8000-000000000002',true);
+ r:=public.ywi_611_crew_protection('70000000-0000-4000-8000-000000000001');
+ if r->>'visit_on_hold'<>'true' then raise exception 'crew hold missing';end if;
+ token:=r->>'revision_token';
+ update public.ywi_602_zone_layouts set revision=2;
+ r:=public.ywi_611_crew_protection('70000000-0000-4000-8000-000000000001');
+ if r->>'revision_token'=token or r->>'visit_on_hold'<>'true' then raise exception 'layout revision not reconciled';end if;
+ perform set_config('test.uid','10000000-0000-4000-8000-000000000003',true);
+ begin perform public.ywi_611_crew_protection('70000000-0000-4000-8000-000000000001');raise exception 'unassigned access';exception when insufficient_privilege then null;end;
+ begin perform public.ywi_611_owner_protection('list',p);raise exception 'foreign owner access';exception when insufficient_privilege then null;end;
+ perform set_config('test.uid','10000000-0000-4000-8000-000000000001',true);
+ r:=public.ywi_611_owner_protection('withdraw',p||'{"expected_revision":1,"operation_id":"80000000-0000-4000-8000-000000000003","reason":"Owner confirmed turf ready"}');
+ if r->>'revision'<>'2' then raise exception 'withdraw revision missing';end if;
+ insert into public.job_sessions(work_order_id,dispatch_schedule_item_id,session_status) values('60000000-0000-4000-8000-000000000001','70000000-0000-4000-8000-000000000001','in_progress');
+ if (select count(*) from public.ywi_611_protection_revisions)<>2 then raise exception 'revision history lost';end if;
+end$$;
+rollback;
