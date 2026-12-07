@@ -44,9 +44,13 @@ function sync(){
  const a=auth(),isShell=shell(),signed=a.isAuthenticated===true&&!!a.user?.id;
  const c=company()||roster().find(x=>x.id===selected)||(roster().length===1?roster()[0]:null);
  const identity=String(a.profile?.full_name||a.user?.email||'Signed-in account');
+ // Only a server-verified owned roster grants the contextual Owner label.
+ // Never mutate the platform/staff role or use this label for authorization.
+ const contextRole=isShell?'Verified Sysop':c?'Company Owner':String(a.roleLabel||a.role||'Account');
+ const header=$('headerSessionName');if(header&&signed)header.textContent=identity+' ('+contextRole+')';
  const next=!signed?'guest':isShell?'shell:'+a.user.id:'company:'+a.user.id+':'+(c?.id||'');
  if(next!==context){portal?.reset();importer?.reset();context=next;}
- const band=$('yw602Context');if(band){band.hidden=!signed;band.className=isShell?'yw602-context shell':'yw602-context company';band.replaceChildren(make('strong',isShell?'YARD WORKERS SHELL · SaaS provider':c?c.name+' · Company workspace':'COMPANY WORKSPACE · select an authorized company'),make('span',identity+' · '+(isShell?'Verified Sysop':String(a.roleLabel||a.role||'Account'))));}
+ const band=$('yw602Context');if(band){band.hidden=!signed;band.className=isShell?'yw602-context shell':'yw602-context company';band.replaceChildren(make('strong',isShell?'YARD WORKERS SHELL · SaaS provider':c?c.name+' · Company workspace':'COMPANY WORKSPACE · select an authorized company'),make('span',identity+' · '+contextRole));}
  root.dataset.yw602Mode=!signed?'guest':isShell?'shell':'company';
  if($('workspace550CompanyLink'))$('workspace550CompanyLink').textContent='Company workspaces';
  if($('workspace550SysopLink'))$('workspace550SysopLink').textContent='Yard Workers Shell';
