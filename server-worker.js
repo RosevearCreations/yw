@@ -28,8 +28,6 @@ const APP_SHELL = [
   '/js/module-nav.js',
   '/js/mobile-menu.js',
   '/js/mobile-today.js?v=20261206b611',
-  '/js/yw611-property-protection.js?v=20261206b611',
-  '/js/yw602-property-portal.js?v=20261206b611',
   '/js/mobile-form-helper.js',
   '/js/app-config.js',
   '/js/workspace-organization.js',
