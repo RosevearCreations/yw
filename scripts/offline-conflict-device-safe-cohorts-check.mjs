@@ -46,7 +46,10 @@ assert.match(index,/<script src="\/js\/mobile-today\.js\?v=20261206b611"><\/scri
 assert.match(index,/<script src="\/js\/outbox\.js\?v=2026-10-12b388"><\/script>/,'Unchanged outbox asset remains versioned');
 assert.ok(index.includes("navigator.serviceWorker.register('/server-worker.js?v=20261206b611')"),'Current worker registration');
 assert.match(worker,/^const CACHE_NAME = 'ywi-shell-v20261206b611';$/m,'Current PWA cache rotation');
-assert.ok(worker.includes("'/js/mobile-today.js?v=20261206b611'")&&worker.includes("'/js/yw611-property-protection.js?v=20261206b611'"),'Updated offline shell assets');
+assert.ok(worker.includes("'/js/mobile-today.js?v=20261206b611'"),'Updated offline core asset');
+assert.match(index,/<script src="\/js\/yw611-property-protection\.js\?v=20261206b611"><\/script>/,'Versioned protection module');
+const shell=worker.match(/const APP_SHELL = \[([\s\S]*?)\n\];/)?.[1]||'';
+assert.ok(shell&&!shell.includes('yw611-property-protection.js')&&!shell.includes('yw602-property-portal.js'),'Property business scripts stay outside the core precache budget; live protection checks require connectivity');
 assert.ok(read('help.html').includes('Build 388 — Offline Conflict Closure &amp; Device-Safe Reliability Cohorts'));
 assert.ok(read('docs/NEXT_STEPS_AND_SANITY_CHECK.md').includes('Next: **389 — Four-Season Crew-Day Mix Constraint & Scenario Backtesting**'));
 assert.ok(read('docs/ACTIVE_PROJECT_HANDBOOK.md').includes('After item 388, the next is **389'));
