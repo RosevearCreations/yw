@@ -68,6 +68,7 @@ begin
   v1:=(p_payload->>'visit_one')::uuid;v2:=(p_payload->>'visit_two')::uuid;category_value:=p_payload->>'category';state_value:='restricted';
   select count(*) into n from public.dispatch_schedule_items d join public.work_orders w on w.id=d.work_order_id where d.id in(v1,v2) and w.company_id=c and w.client_site_id=s and (d.client_site_id is null or d.client_site_id=s) and d.schedule_status in ('draft','scheduled') and d.scheduled_start>=now() and d.scheduled_end>d.scheduled_start;
   if n<>2 or v1=v2 or category_value is null or category_value not in ('new_turf','plants','access','utilities','other') then raise exception 'Two distinct authorized upcoming visits and category required';end if;
+  if exists(select 1 from public.job_sessions j where j.session_status='in_progress' and j.dispatch_schedule_item_id in(v1,v2)) then raise exception 'Stop and coordinate active visits before changing protection';end if;
  end if;
  insert into public.ywi_611_protection_revisions(company_id,site_id,zone_id,revision,layout_revision,state,reason,category,visit_one,visit_two,operation_id,actor)
  values(c,s,z,expected+1,lr,state_value,reason_value,category_value,v1,v2,op,a);
