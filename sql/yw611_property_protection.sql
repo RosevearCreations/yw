@@ -94,4 +94,23 @@ begin
 end $f$;
 revoke all on function yw602_private.protection_session_guard_611() from public,anon,authenticated,service_role;
 create trigger ywi_611_protection_session_guard before insert or update of session_status,dispatch_schedule_item_id,work_order_id on public.job_sessions for each row execute function yw602_private.protection_session_guard_611();
+-- Assigned crew can read the current restrictions, but cannot lift them.
+create function public.ywi_611_crew_protection(p_dispatch uuid)
+returns jsonb language plpgsql stable security definer set search_path='' as $f$
+declare a uuid:=auth.uid(); c uuid;s uuid;d public.dispatch_schedule_items%rowtype; rows jsonb;
+begin
+ if a is null or not exists(select 1 from public.profiles p where p.id=a and p.is_active) then raise exception 'Active signed-in crew required' using errcode='42501';end if;
+ select * into d from public.dispatch_schedule_items where id=p_dispatch;
+ select w.company_id,w.client_site_id into c,s from public.work_orders w where w.id=d.work_order_id;
+ if d.id is null or c is null or s is null or (d.client_site_id is not null and d.client_site_id<>s) or not yw602_private.dispatch_site_owned_608(c,s) then raise exception 'Assigned property visit required' using errcode='42501';end if;
+ if not coalesce(d.lead_profile_id=a or d.assigned_supervisor_profile_id=a or (jsonb_typeof(d.assigned_crew_profile_ids)='array' and (d.assigned_crew_profile_ids ? a::text or d.assigned_crew_profile_ids @> jsonb_build_array(jsonb_build_object('profile_id',a)))) or exists(select 1 from public.crew_members m where m.crew_id=d.crew_id and m.profile_id=a and m.membership_status='active' and (m.active_from is null or m.active_from<=current_date) and (m.active_until is null or m.active_until>=current_date)),false) then raise exception 'Assigned crew only' using errcode='42501';end if;
+ select coalesce(jsonb_agg(jsonb_build_object('zone',z.zone_name,'zone_id',r.zone_id,'revision',r.revision,'layout_revision',r.layout_revision,'current_layout_revision',l.revision,'state',r.state,'category',r.category,'reason',r.reason,'applies',r.state='restricted' and p_dispatch in(r.visit_one,r.visit_two)) order by r.zone_id),'[]') into rows
+ from yw602_private.protection_current_611(c,s) r join public.client_site_zones z on z.id=r.zone_id and z.client_site_id=s
+ left join public.ywi_602_zone_layouts l on l.company_id=c and l.site_id=s and l.zone_id=r.zone_id;
+ if jsonb_array_length(rows)>100 then raise exception 'Protection roster too large';end if;
+ return jsonb_build_object('state','current_protection','dispatch_id',p_dispatch,'revision_token',encode(extensions.digest(rows::text,'sha256'),'hex'),'restrictions',rows,'visit_on_hold',exists(select 1 from jsonb_array_elements(rows) x where x->>'applies'='true'),'field_release_authorized',false);
+end $f$;
+revoke all on function public.ywi_611_crew_protection(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.ywi_611_crew_protection(uuid) to authenticated;
+
 commit;
