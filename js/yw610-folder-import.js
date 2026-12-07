@@ -108,6 +108,16 @@ async function plan(files,onProgress=()=>{}){
  }
  return {items,properties,counts};
 }
+async function importerMfaStatus(sb){
+ const mfa=sb?.auth?.mfa;
+ if(!mfa?.getAuthenticatorAssuranceLevel||!mfa?.listFactors)throw Error('Authenticator setup unavailable. Contact Yard Workers support.');
+ const assurance=await mfa.getAuthenticatorAssuranceLevel();
+ if(assurance.error)throw Error('Unable to check two-factor session. Sign in again.');
+ const factors=await mfa.listFactors();
+ if(factors.error)throw Error('Unable to read authenticator enrollment. Sign in again.');
+ const totp=(factors.data?.totp||[]).filter(f=>f.status==='verified'&&f.id);
+ return {currentLevel:assurance.data?.currentLevel||null,totp};
+}
 function mount(host,{getClient,allowed}){
  if(host.dataset.yw610Mounted)return;host.dataset.yw610Mounted='1';
  let selected=[],prepared=null,running=false,stopped=false,epoch=0;
@@ -115,9 +125,51 @@ function mount(host,{getClient,allowed}){
  const note=el('p','Choose the approved gallery_import_v2 folder.'),progress=el('progress');progress.max=TOTAL;progress.value=0;note.setAttribute('role','status');note.setAttribute('aria-live','polite');
  const btn=(name,fn)=>{const b=el('button',name);b.type='button';b.addEventListener('click',fn);return b;};
  const preflight=btn('Validate complete folder',()=>run('plan')),pilot=btn('Run one-property pilot',()=>run('pilot')),bulk=btn('Import all approved images and property data',()=>run('bulk')),stop=btn('Stop after current record',()=>{stopped=true;});
- function controls(){chooser.disabled=running;preflight.disabled=running||!selected.length;pilot.disabled=running||!prepared;bulk.disabled=running||!prepared;stop.disabled=!running;}
+ let mfaBusy=false,pendingFactor=null,mfaActor=null,mfaEpoch=0;
+ const security=el('section'),securityStatus=el('p','Before importing, verify your company-owner session with an authenticator app.');
+ securityStatus.setAttribute('role','status');securityStatus.setAttribute('aria-live','polite');
+ const qr=el('img');qr.alt='Scan this private setup QR code in your authenticator app';qr.width=220;qr.height=220;qr.hidden=true;qr.style.backgroundColor='white';
+ const codeLabel=el('label','Six-digit authenticator code'),code=el('input');code.type='text';code.inputMode='numeric';code.autocomplete='one-time-code';code.maxLength=6;code.setAttribute('aria-label','Six-digit authenticator code');code.hidden=true;codeLabel.hidden=true;
+ const beginMfa=btn('Set up or verify two-factor authentication',()=>mfaAction('begin')),verifyMfa=btn('Verify authenticator code',()=>mfaAction('verify')),cancelMfa=btn('Cancel authenticator setup',()=>clearMfa('Setup canceled. No import attempted.'));
+ verifyMfa.hidden=true;cancelMfa.hidden=true;
+ function clearMfa(message){mfaEpoch++;pendingFactor=null;mfaActor=null;code.value='';code.hidden=true;codeLabel.hidden=true;qr.removeAttribute('src');qr.hidden=true;verifyMfa.hidden=true;cancelMfa.hidden=true;if(message)securityStatus.textContent=message;}
+ function showMfaCode(){code.hidden=false;codeLabel.hidden=false;verifyMfa.hidden=false;cancelMfa.hidden=false;code.focus();}
+ function mfaControls(){beginMfa.disabled=running||mfaBusy||!!pendingFactor;verifyMfa.disabled=running||mfaBusy;cancelMfa.disabled=mfaBusy;code.disabled=mfaBusy;}
+ async function mfaAction(mode){
+  if(mfaBusy||running||!allowed())return;
+  mfaBusy=true;const stamp=mfaEpoch;mfaControls();const active=()=>allowed()&&mfaEpoch===stamp;
+  try{
+   const sb=getClient(),mfa=sb?.auth?.mfa;
+   if(!mfa?.enroll||!mfa?.challengeAndVerify||!sb?.auth?.getUser)throw Error('Authenticator setup unavailable. Contact Yard Workers support.');
+   const identity=await sb.auth.getUser();if(!active())return;
+   if(identity.error||!identity.data?.user?.id)throw Error('Sign in to the company owner account first.');
+   const actor=identity.data.user.id;
+   if(mode==='begin'){
+    const auth=await importerMfaStatus(sb);if(!active())return;
+    if(auth.currentLevel==='aal2'){clearMfa('Two-factor session verified. Run the pilot when ready.');return;}
+    if(auth.totp.length){pendingFactor=auth.totp[0].id;mfaActor=actor;securityStatus.textContent='Open your existing authenticator app and enter the current six-digit code.';showMfaCode();return;}
+    const enrollment=await mfa.enroll({factorType:'totp',friendlyName:'Yard Workers '+new Date().toISOString()});if(!active())return;
+    if(enrollment.error||!enrollment.data?.id)throw Error('Authenticator enrollment failed. Check that TOTP enrollment is enabled in Yard Workers Supabase Auth.');
+    const image=enrollment.data?.totp?.qr_code;
+    if(typeof image!=='string'||!/^data:image\/svg\+xml(?:;base64|;utf-8|;charset=utf-8)?,/i.test(image))throw Error('Provider did not return a usable authenticator QR code. No import attempted.');
+    pendingFactor=enrollment.data.id;mfaActor=actor;qr.src=image;qr.hidden=false;
+    securityStatus.textContent='Scan this QR code with your authenticator app, then enter the six-digit code. Keep the QR code private.';showMfaCode();return;
+   }
+   if(!pendingFactor||mfaActor!==actor)throw Error('Account changed. Start verification again.');
+   const value=code.value.trim();if(!/^\d{6}$/.test(value))throw Error('Enter the current six-digit authenticator code.');
+   const result=await mfa.challengeAndVerify({factorId:pendingFactor,code:value});
+   code.value='';if(!active())return;
+   if(result.error)throw Error('Authenticator code was rejected. Use a fresh code and try again.');
+   const status=await importerMfaStatus(sb);if(!active())return;
+   if(status.currentLevel!=='aal2')throw Error('Two-factor session not yet confirmed. Sign in and verify again.');
+   clearMfa('Two-factor session verified. If the folder selection reset, select and validate it again, then run the pilot.');
+  }catch(e){if(active())securityStatus.textContent=String(e.message||'Authenticator verification failed.');}
+  finally{mfaBusy=false;mfaControls();}
+ }
+ security.append(el('h4','Company owner security'),securityStatus,beginMfa,qr,codeLabel,code,verifyMfa,cancelMfa);
+ function controls(){chooser.disabled=running;preflight.disabled=running||!selected.length;pilot.disabled=running||!prepared;bulk.disabled=running||!prepared;stop.disabled=!running;mfaControls();}
  chooser.onchange=()=>{selected=[...chooser.files];prepared=null;epoch++;note.textContent=selected.length+' files selected. Validate first.';controls();};
- function reset(){epoch++;stopped=true;prepared=null;selected=[];chooser.value='';note.textContent='Workspace changed; select the folder again.';controls();}
+ function reset(){clearMfa('Workspace changed. Verify your company-owner session before importing.');epoch++;stopped=true;prepared=null;selected=[];chooser.value='';note.textContent='Workspace changed; select the folder again.';controls();}
  async function run(mode){
   if(running||!allowed())return;
   running=true;stopped=false;const generation=epoch;controls();
@@ -130,7 +182,11 @@ function mount(host,{getClient,allowed}){
    const identity=await sb.auth.getUser();check();
    if(identity.error||!identity.data?.user?.id)throw Error('Verified owner session required.');
    const auth=await sb.rpc('ywi_610_import_authorized',{});check();
-   if(auth.error||auth.data!==true)throw Error('Importer not activated or current owner session unauthorized. No data written.');
+   if(auth.error||auth.data!==true){
+    const status=await importerMfaStatus(sb);check();
+    if(status.currentLevel!=='aal2')throw Error('Two-factor authentication required. Use Company owner security above to set up or verify your authenticator. No data written.');
+    throw Error('Verified two-factor session was not authorized by the importer. Contact support. No data written.');
+   }
    const props=mode==='pilot'?prepared.properties.slice(0,1):prepared.properties;
    const entries=mode==='pilot'?prepared.items.filter(x=>x.meta.property_identifier===props[0].property_id).slice(0,3):prepared.items;
    if(mode==='pilot'&&entries.length!==3)throw Error('Pilot property image set incomplete.');
@@ -158,8 +214,8 @@ function mount(host,{getClient,allowed}){
   }catch(e){note.textContent='HOLD · '+String(e.message||'Import interrupted');}
   finally{running=false;controls();}
  }
- host.append(el('h3','Rosevear Landscaping · bulk demonstration import'),el('p','Select the approved gallery_import_v2 folder. Fictional measurements are illustrative, not surveyed. Existing records are never overwritten.'),chooser,preflight,pilot,bulk,stop,progress,note);
+ host.append(el('h3','Rosevear Landscaping · bulk demonstration import'),el('p','Select the approved gallery_import_v2 folder. Fictional measurements are illustrative, not surveyed. Existing records are never overwritten.'),security,chooser,preflight,pilot,bulk,stop,progress,note);
  controls();return {reset};
 }
-window.YW610FolderImport={mount,csv,measurement,plan,sourceReceipt,verifyDelivery,expectedCounts:EXPECT,total:TOTAL};
+window.YW610FolderImport={mount,csv,measurement,plan,sourceReceipt,verifyDelivery,importerMfaStatus,expectedCounts:EXPECT,total:TOTAL};
 })();

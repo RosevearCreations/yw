@@ -574,7 +574,7 @@ async function saveWorkerSdsAcknowledgement(overrides = {}) {
       }
       if (els.meName) els.meName.value = profile.full_name || '';
       if (els.meEmail) els.meEmail.value = profile.email || '';
-      if (els.meRole) els.meRole.value = profile.role || '';
+      if (els.meRole) els.meRole.value = profile.role === 'owner' ? 'Owner' : (profile.role || '');
       if (els.mePhone) els.mePhone.value = profile.phone || '';
       if (els.meAddress1) els.meAddress1.value = profile.address_line1 || '';
       if (els.meAddress2) els.meAddress2.value = profile.address_line2 || '';

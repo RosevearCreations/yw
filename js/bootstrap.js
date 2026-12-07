@@ -104,13 +104,13 @@
 
   function roleRank(role) {
     const clean = String(role || '').trim().toLowerCase();
-    const map = { employee: 10, worker: 10, staff: 10, onsite_admin: 18, site_leader: 20, supervisor: 30, hse: 40, job_admin: 45, admin: 50 };
+    const map = { employee: 10, owner: 10, worker: 10, staff: 10, onsite_admin: 18, site_leader: 20, supervisor: 30, hse: 40, job_admin: 45, admin: 50 };
     return map[clean] || 0;
   }
 
   function normalizeRole(role, profile = null, user = null) {
   const clean = String(role || '').trim().toLowerCase();
-  const tier = String(profile?.staff_tier || user?.user_metadata?.staff_tier || '').trim().toLowerCase();
+  const tier = String(profile?.staff_tier || user?.app_metadata?.staff_tier || '').trim().toLowerCase();
   if (clean === 'worker' || clean === 'staff') return 'employee';
   if (clean) return clean;
   if (tier === 'admin') return 'admin';
@@ -121,6 +121,7 @@
 
 function getRoleLabel(role) {
     const map = {
+      owner: 'Owner',
       worker: 'Employee',
       employee: 'Employee',
       staff: 'Employee',
@@ -135,10 +136,10 @@ function getRoleLabel(role) {
   }
 
   function getEffectiveRole(profile = null, user = null) {
+    if (String(profile?.role||'').trim().toLowerCase()==='owner') return 'owner';
     const candidates = [
       normalizeRole(profile?.role, profile, user),
       normalizeRole(profile?.staff_tier, profile, user),
-      normalizeRole(user?.user_metadata?.role, profile, user),
       normalizeRole(user?.user_metadata?.staff_tier, profile, user),
       normalizeRole(user?.app_metadata?.role, profile, user),
       normalizeRole(user?.app_metadata?.staff_tier, profile, user)
