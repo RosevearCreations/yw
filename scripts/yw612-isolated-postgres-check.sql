@@ -4,6 +4,9 @@ create role anon nologin;
 create role authenticated nologin;
 create role service_role nologin bypassrls;
 create schema auth;
+create table auth.sessions(id uuid primary key,user_id uuid,aal text,not_after timestamptz);
+create function auth.jwt() returns jsonb language sql stable as $select coalesce(nullif(current_setting('test.jwt',true),''),'{}')::jsonb$;
+insert into auth.sessions values('90000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001','aal2',now()+interval '1 day');
 create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('test.uid',true),'')::uuid$$;
 create table public.profiles(id uuid primary key,is_active boolean);
 create table public.ywi_companies(id uuid primary key,owner_user_id uuid);
@@ -53,7 +56,21 @@ begin
  if jsonb_array_length(r->'planned')<>1 or jsonb_array_length(r->'received')<>1 or jsonb_array_length(r->'issued')<>1 or jsonb_array_length(r->'equipment')<>1 then raise exception 'incorrect scoped source totals';end if;
  if r->'issued'->0->>'allocation_evidence'<>'verified' or r->'equipment'->0->>'is_locked_out'<>'true' or r->>'field_release_authorized'<>'false' or r->>'purchase_authorized'<>'false' or r->>'global_stock_balance_verified'<>'false' then raise exception 'unsafe resource receipt';end if;
  begin perform public.ywi_612_owner_job_resources(c,'50000000-0000-4000-8000-000000000002');raise exception 'foreign work order allowed';exception when insufficient_privilege then null;end;
+
+ if has_table_privilege('authenticated','public.ywi_612_supplier_quote_drafts','INSERT') or has_function_privilege('anon','public.ywi_612_supplier_quotes(uuid,uuid,jsonb)','EXECUTE') then raise exception 'unsafe quote grants';end if;
+ declare q jsonb:=jsonb_build_object('operation_id','91000000-0000-4000-8000-000000000001','line_id','60000000-0000-4000-8000-000000000001','supplier','Fixture supplier','currency','CAD','quantity',4,'unit_price',10,'freight',5,'valid_until',current_date+7,'confirmed',true);
+ begin
+  begin perform public.ywi_612_supplier_quotes(c,o,q);raise exception 'AAL1 quote accepted';exception when insufficient_privilege then null;end;
+  perform set_config('test.jwt','{"aal":"aal2","session_id":"90000000-0000-4000-8000-000000000001"}',true);
+  r:=public.ywi_612_supplier_quotes(c,o,q);
+  if r->'quotes'->0->>'estimated_pre_tax_total'<>'45.00' or r->>'purchase_authorized'<>'false' then raise exception 'quote amount or authority wrong';end if;
+  r:=public.ywi_612_supplier_quotes(c,o,q);
+  if jsonb_array_length(r->'quotes')<>1 then raise exception 'duplicate replay';end if;
+  begin perform public.ywi_612_supplier_quotes(c,o,q||'{"unit_price":11}');raise exception 'conflicting operation accepted';exception when unique_violation then null;end;
+  begin perform public.ywi_612_supplier_quotes(c,o,q||'{"line_id":"60000000-0000-4000-8000-000000000002"}');raise exception 'foreign material line accepted';exception when insufficient_privilege then null;end;
+ end;
  perform set_config('test.uid','10000000-0000-4000-8000-000000000002',true);
  begin perform public.ywi_612_owner_job_resources(c,o);raise exception 'foreign owner allowed';exception when insufficient_privilege then null;end;
+ begin perform public.ywi_612_supplier_quotes(c,o,null);raise exception 'foreign quote read';exception when insufficient_privilege then null;end;
 end$$;
 rollback;
