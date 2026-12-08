@@ -60,4 +60,55 @@ begin
 end $f$;
 revoke all on function public.ywi_612_owner_job_resources(uuid,uuid) from public,anon,authenticated,service_role;
 grant execute on function public.ywi_612_owner_job_resources(uuid,uuid) to authenticated;
+-- Private append-only supplier quote evidence; no purchase order or stock movement.
+create table public.ywi_612_supplier_quote_drafts(
+ id uuid primary key,
+ company_id uuid not null references public.ywi_companies(id),
+ work_order_id uuid not null references public.work_orders(id),
+ work_order_line_id uuid not null references public.work_order_lines(id),
+ actor uuid not null references public.profiles(id),
+ supplier_label text not null check(length(btrim(supplier_label)) between 1 and 120),
+ currency text not null check(currency in ('CAD','USD')),
+ quantity numeric(14,3) not null check(quantity>0 and quantity<=1000000),
+ unit_price numeric(14,4) not null check(unit_price>=0 and unit_price<=1000000),
+ freight numeric(14,2) not null check(freight>=0 and freight<=1000000),
+ valid_until date not null,
+ created_at timestamptz not null default now()
+);
+alter table public.ywi_612_supplier_quote_drafts enable row level security;
+revoke all on public.ywi_612_supplier_quote_drafts from public,anon,authenticated,service_role;
+grant select on public.ywi_612_supplier_quote_drafts to service_role;
+create index ywi_612_quote_order on public.ywi_612_supplier_quote_drafts(company_id,work_order_id,work_order_line_id);
+create function public.ywi_612_supplier_quotes(p_company uuid,p_order uuid,p_payload jsonb default null)
+returns jsonb language plpgsql security definer set search_path='' as $f$
+declare a uuid:=auth.uid(); evidence jsonb; q public.ywi_612_supplier_quote_drafts%rowtype; k uuid; l uuid; supplier text; curr text; qty numeric; price numeric; shipping numeric; expiry date; rows jsonb;
+begin
+ if p_order is null then raise exception 'Linked work order required' using errcode='42501';end if;
+ evidence:=public.ywi_612_owner_job_resources(p_company,p_order);
+ if evidence->>'state' is distinct from 'job_resources' then raise exception 'Linked resource evidence required';end if;
+ if p_payload is not null then
+  if auth.jwt()->>'aal' is distinct from 'aal2' or not exists(select 1 from auth.sessions s where s.id=nullif(auth.jwt()->>'session_id','')::uuid and s.user_id=a and s.aal::text='aal2' and (s.not_after is null or s.not_after>now())) then raise exception 'Current two-factor company owner session required' using errcode='42501';end if;
+  if jsonb_typeof(p_payload) is distinct from 'object' or length(p_payload::text)>2000 or p_payload->>'confirmed' is distinct from 'true' then raise exception 'Confirm the private quote draft';end if;
+  k:=(p_payload->>'operation_id')::uuid;l:=(p_payload->>'line_id')::uuid;supplier:=btrim(p_payload->>'supplier');curr:=p_payload->>'currency';qty:=(p_payload->>'quantity')::numeric;price:=(p_payload->>'unit_price')::numeric;shipping:=(p_payload->>'freight')::numeric;expiry:=(p_payload->>'valid_until')::date;
+  if k is null or l is null or supplier is null or length(supplier) not between 1 and 120 or curr is null or curr not in ('CAD','USD') or qty is null or qty not between 0.001 and 1000000 or qty<>round(qty,3) or price is null or price not between 0 and 1000000 or price<>round(price,4) or shipping is null or shipping not between 0 and 1000000 or shipping<>round(shipping,2) or expiry is null or expiry<current_date or expiry>current_date+366 then raise exception 'Invalid quote values';end if;
+  if not exists(select 1 from jsonb_array_elements(evidence->'planned') x where x->>'id'=l::text) then raise exception 'Original planned material line required' using errcode='42501';end if;
+  perform 1 from public.ywi_companies c where c.id=p_company and c.owner_user_id=a for update;
+  if not found then raise exception 'Company owner changed' using errcode='42501';end if;
+  select * into q from public.ywi_612_supplier_quote_drafts where id=k;
+  if found then
+   if q.company_id is distinct from p_company or q.work_order_id is distinct from p_order or q.work_order_line_id is distinct from l or q.actor is distinct from a or q.supplier_label is distinct from supplier or q.currency is distinct from curr or q.quantity is distinct from qty or q.unit_price is distinct from price or q.freight is distinct from shipping or q.valid_until is distinct from expiry then raise exception 'Quote operation conflict' using errcode='23505';end if;
+  else
+   if (select count(*) from public.ywi_612_supplier_quote_drafts where company_id=p_company and work_order_id=p_order)>=100 then raise exception 'Quote roster full';end if;
+   insert into public.ywi_612_supplier_quote_drafts(id,company_id,work_order_id,work_order_line_id,actor,supplier_label,currency,quantity,unit_price,freight,valid_until) values(k,p_company,p_order,l,a,supplier,curr,qty,price,shipping,expiry);
+  end if;
+ end if;
+ select coalesce(jsonb_agg(to_jsonb(x) order by x.currency,x.work_order_line_id,x.quantity,x.estimated_pre_tax_total,x.id),'[]') into rows from (
+ select id,work_order_line_id,supplier_label,currency,quantity,unit_price,freight,valid_until,round(quantity*unit_price+freight,2) estimated_pre_tax_total,valid_until>=current_date current_quote from public.ywi_612_supplier_quote_drafts where company_id=p_company and work_order_id=p_order limit 101
+ ) x;
+ if jsonb_array_length(rows)>100 then raise exception 'Quote roster exceeds limit';end if;
+ return jsonb_build_object('state','private_quote_drafts','company_id',p_company,'work_order_id',p_order,'quotes',rows,'purchase_authorized',false,'stock_posting',false);
+end $f$;
+revoke all on function public.ywi_612_supplier_quotes(uuid,uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.ywi_612_supplier_quotes(uuid,uuid,jsonb) to authenticated;
+
 commit;
