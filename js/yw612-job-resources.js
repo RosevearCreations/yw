@@ -33,6 +33,35 @@ function mount(host,{getClient,allowed,companyId}){
     const groups=[['planned','Planned materials',['description','quantity','received_quantity']],['received','Original receipts',['receipt_number','receipt_status','description','quantity']],['issued','Original material issues',['issue_number','issue_status','description','quantity','usage_type','allocation_evidence']],['equipment','Original equipment sign-outs',['equipment_code','equipment_name','verification_status','checkout_safety_test_status','is_locked_out','defect_status','identifier_registered','next_service_due_date','next_inspection_due_date','open_service_tasks','allocation_evidence','field_release']]];
     for(const [key,title,fields] of groups){const section=el('section');section.append(el('h4',title+' ('+d[key].length+')'));if(!d[key].length)section.append(el('p','No verified linked records.'));for(const row of d[key]){const p=el('p',fields.map(k=>k.replaceAll('_',' ')+': '+(row[k]??'not recorded')).join(' · '));section.append(p);}result.append(section);}
     status.textContent='Current linked evidence read. Quantities are line-specific; no company-wide stock balance or safe-to-operate decision.';
+    const qbox=el('section'),qs=el('p','Load private supplier quotes for this job.'),qrows=el('div'),line=el('select');
+    line.setAttribute('aria-label','Quote material line');line.append(new Option('Choose material line',''));for(const p of d.planned)line.append(new Option(p.description,p.id));
+    const field=(label,type)=>{const n=el('input');n.type=type;n.setAttribute('aria-label',label);return n;};
+    const supplier=field('Supplier label','text'),qty=field('Quoted quantity','number'),price=field('Quoted unit price','number'),freight=field('Quoted freight','number'),expiry=field('Quote valid until','date'),currency=el('select'),confirmed=field('Confirm private quote draft','checkbox');
+    supplier.maxLength=120;qty.step='0.001';price.step='0.0001';freight.step='0.01';freight.value='0';currency.setAttribute('aria-label','Quote currency');currency.append(new Option('CAD','CAD'),new Option('USD','USD'));
+    const refreshQ=el('button','Load supplier quotes'),saveQ=el('button','Save private supplier quote');refreshQ.type=saveQ.type='button';saveQ.disabled=!d.planned.length;
+    let pending=false,operation=null;
+    const current=()=>active()&&orders.value===order&&qbox.isConnected;
+    const wrap=(name,n)=>{const label=el('label',name);label.append(n);return label;};
+    const request=async(payload)=>{
+      if(pending||!current())return;pending=true;refreshQ.disabled=saveQ.disabled=true;
+      try{
+        const user=await sb.auth.getUser();if(!current()||user.error||user.data?.user?.id!==actor)throw Error('Workspace or session changed');
+        const rr=await sb.rpc('ywi_612_supplier_quotes',{p_company:c,p_order:order,p_payload:payload});
+        if(!current())return;
+        const data=rr.data;if(rr.error||data?.company_id!==c||data.work_order_id!==order||data.state!=='private_quote_drafts'||data.purchase_authorized!==false||data.stock_posting!==false||!Array.isArray(data.quotes)||data.quotes.length>100)throw Error(rr.error?.message||'Invalid quote receipt');
+        qrows.replaceChildren();for(const q of data.quotes){const material=d.planned.find(p=>p.id===q.work_order_line_id);qrows.append(el('p',[material?.description||'Original line changed — review',q.supplier_label,q.quantity+' units',q.currency+' '+q.estimated_pre_tax_total+' before tax',q.current_quote?'Current':'Expired',q.valid_until].join(' · ')));}
+        qs.textContent=data.quotes.length+' saved private quote(s). Compare only matching material, quantity and currency. No order placed.';if(payload){operation=null;confirmed.checked=false;}
+      }catch(e){if(current())qs.textContent='HOLD · '+String(e.message||'Quote unavailable');}
+      finally{if(current()){pending=false;refreshQ.disabled=false;saveQ.disabled=!d.planned.length;}}
+    };
+    refreshQ.addEventListener('click',()=>request(null));
+    saveQ.addEventListener('click',()=>{
+      if(!confirmed.checked||!line.value||!supplier.value.trim()||!qty.value||!price.value||!freight.value||!expiry.value){qs.textContent='Complete the quote and confirm the private draft.';return;}
+      const p={line_id:line.value,supplier:supplier.value.trim(),quantity:qty.value,unit_price:price.value,freight:freight.value,currency:currency.value,valid_until:expiry.value,confirmed:true};
+      const key=JSON.stringify(p);if(!operation||operation.key!==key)operation={key,id:crypto.randomUUID()};request({...p,operation_id:operation.id});
+    });
+    qbox.append(el('h4','Private supplier quotation comparison'),el('p','Manually record a supplier quote. This does not contact the supplier, place an order, reserve stock, or post costs.'),wrap('Material',line),wrap('Supplier',supplier),wrap('Quantity',qty),wrap('Unit price',price),wrap('Freight',freight),wrap('Currency',currency),wrap('Valid until',expiry),wrap('Confirm draft',confirmed),refreshQ,saveQ,qs,qrows);result.append(qbox);
+
    }
   }catch(e){if(g===epoch)status.textContent='HOLD · '+String(e.message||'Review unavailable');}finally{if(g===epoch){busy=false;refresh.disabled=false;review.disabled=!orders.value;}}
  }
