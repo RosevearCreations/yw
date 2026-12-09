@@ -11,7 +11,7 @@ test('owner reviews original resources and no unsafe release',async({page})=>{
  await page.getByRole('button',{name:'Refresh resource work orders'}).click();
  await page.getByLabel('Resource review work order').selectOption('50000000-0000-4000-8000-000000000001');
  await page.getByRole('button',{name:'Review selected job resources'}).click();
- await expect(page.getByText(/Fixture mulch/)).toBeVisible();
+ await expect(page.getByText(/^description: Fixture mulch · quantity: 4 · received quantity:/)).toBeVisible();
  await expect(page.getByText(/is locked out: true/)).toBeVisible();
  await expect(page.getByRole('status')).toContainText('no company-wide stock balance');
 });
