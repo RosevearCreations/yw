@@ -53,3 +53,29 @@ test('supplier draft requires confirmation and never submits a purchase',async({
  await expect(page.getByText(/Fixture supplier · 4 units · CAD 45 before tax/)).toBeVisible();
  expect(await page.evaluate(()=>window.quoteCalls[0].p_payload)).toMatchObject({confirmed:true,quantity:'4',unit_price:'10',freight:'5'});
 });
+
+test('paged work orders and job-scoped equipment identifier review',async({page})=>{
+ await page.setContent('<section id="host"></section>');await page.addScriptTag({content:source});
+ await page.evaluate(()=>{
+  const c='20000000-0000-4000-8000-000000000001',o='50000000-0000-4000-8000-000000000001',p='50000000-0000-4000-8000-000000000002';
+  const sb={auth:{getUser:async()=>({data:{user:{id:'10000000-0000-4000-8000-000000000001'}}})},rpc:async(name,a)=>{
+   if(name==='ywi_612_owner_equipment_review')return {data:{state:a.p_identifier==='FIX-QR'?'equipment_review':'identifier_unavailable',company_id:c,work_order_id:o,field_release_authorized:false,equipment:{equipment_code:'FIX-1',equipment_name:'Fixture mower',is_locked_out:true},inspections:[],service_tasks:[{task_type:'breakdown',task_status:'open'}]}};
+   if(!a.p_order)return {data:{state:'choose_order',company_id:c,stock_posting:false,purchase_authorized:false,next_cursor:a.p_after?null:o,orders:[{id:a.p_after?p:o,number:a.p_after?'PAGE-2':'PAGE-1',status:'scheduled'}]}};
+   return {data:{state:'job_resources',company_id:c,work_order_id:o,stock_posting:false,purchase_authorized:false,field_release_authorized:false,global_stock_balance_verified:false,planned:[],received:[],issued:[],equipment:[]}};
+  }};
+  window.YW612Resources.mount(document.querySelector('#host'),{getClient:()=>sb,allowed:()=>true,companyId:()=>c});
+ });
+ await page.getByRole('button',{name:'Refresh resource work orders'}).click();
+ await page.getByRole('button',{name:'Load more work orders'}).click();
+ await expect(page.getByLabel('Resource review work order').locator('option')).toHaveCount(3);
+ await expect(page.getByRole('button',{name:'Load more work orders'})).toBeHidden();
+ await page.getByLabel('Resource review work order').selectOption('50000000-0000-4000-8000-000000000001');
+ await page.getByRole('button',{name:'Review selected job resources'}).click();
+ await page.getByLabel('Equipment identifier or scanned QR value').fill('FIX-QR');
+ await page.getByRole('button',{name:'Review equipment identifier'}).click();
+ await expect(page.getByText(/FIX-1 · Fixture mower · Locked out: true · No field release authorized/)).toBeVisible();
+ await expect(page.getByText(/task type: breakdown/)).toBeVisible();
+ await page.getByLabel('Equipment identifier or scanned QR value').fill('FOREIGN');
+ await page.getByRole('button',{name:'Review equipment identifier'}).click();
+ await expect(page.getByText('Identifier not available for this job. No release authorized.')).toBeVisible();
+});
