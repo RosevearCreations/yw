@@ -22,8 +22,9 @@ create table public.material_issues(id uuid primary key,work_order_id uuid,clien
 create table public.material_issue_lines(id uuid primary key,issue_id uuid,line_order integer,description text,material_id uuid,unit_id uuid,quantity numeric,usage_type text,work_order_line_id uuid);
 create table public.equipment_items(id bigint primary key,equipment_code text,equipment_name text,is_locked_out boolean,defect_status text,next_service_due_date date,next_inspection_due_date date);
 create table public.equipment_signouts(id bigint primary key,work_order_id uuid,job_id bigint,equipment_item_id bigint,checked_out_at timestamptz,returned_at timestamptz,verification_status text,checkout_safety_test_status text);
-create table public.equipment_identifier_registry(equipment_item_id bigint);
-create table public.equipment_service_tasks(equipment_item_id bigint,task_status text);
+create table public.equipment_identifier_registry(equipment_item_id bigint,identifier_value text);
+create table public.equipment_service_tasks(equipment_item_id bigint,task_status text,id uuid default gen_random_uuid(),source_signout_id bigint,job_id bigint,task_type text,priority text,due_at timestamptz,resolved_at timestamptz);
+create table public.equipment_daily_inspections(id uuid default gen_random_uuid(),equipment_item_id bigint,job_id bigint,inspection_date date,inspection_stage text,overall_status text,safety_critical_failure boolean,supervisor_review_status text,return_to_service_status text);
 create table public.ywi_work_order_allocation_proofs_423(id uuid primary key,material_issue_line_id uuid,equipment_signout_id bigint,company_id uuid,work_order_id uuid,source_fingerprint text);
 create function public.ywi_423_source_fingerprint(text,text) returns text language sql stable as $$select repeat('a',64)$$;
 insert into public.profiles values('10000000-0000-4000-8000-000000000001',true),('10000000-0000-4000-8000-000000000002',true);
@@ -40,14 +41,14 @@ insert into public.material_issues values('82000000-0000-4000-8000-000000000001'
 insert into public.material_issue_lines values('83000000-0000-4000-8000-000000000001','82000000-0000-4000-8000-000000000001',1,'Fixture mulch','70000000-0000-4000-8000-000000000001',null,1,'job_use','60000000-0000-4000-8000-000000000001');
 insert into public.equipment_items values(1,'FIX-1','Fixture mower',true,'open',current_date,current_date),(2,'SHARED','Ambiguous shared machine',false,'clear',current_date,current_date);
 insert into public.equipment_signouts values(1,'50000000-0000-4000-8000-000000000001',null,1,now(),null,'arrived_verified','passed'),(2,'50000000-0000-4000-8000-000000000001',null,2,now(),null,'arrived_verified','passed'),(3,'50000000-0000-4000-8000-000000000002',null,2,now(),null,'arrived_verified','passed');
-insert into public.equipment_identifier_registry values(1);
-insert into public.equipment_service_tasks values(1,'open');
+insert into public.equipment_identifier_registry values(1,'FIX-QR'),(2,'SHARED-QR');
+insert into public.equipment_service_tasks(equipment_item_id,task_status,source_signout_id,task_type,priority) values(1,'open',1,'breakdown','high');
 insert into public.ywi_work_order_allocation_proofs_423 values('84000000-0000-4000-8000-000000000001','83000000-0000-4000-8000-000000000001',null,'20000000-0000-4000-8000-000000000001','50000000-0000-4000-8000-000000000001',repeat('a',64));
 \ir ../sql/yw612_job_resource_intelligence.sql
 begin;
 do $$declare c uuid:='20000000-0000-4000-8000-000000000001'; o uuid:='50000000-0000-4000-8000-000000000001'; r jsonb;
 begin
- if has_function_privilege('anon','public.ywi_612_owner_job_resources(uuid,uuid)','EXECUTE') then raise exception 'anon grant';end if;
+ if has_function_privilege('anon','public.ywi_612_owner_job_resources(uuid,uuid,uuid)','EXECUTE') then raise exception 'anon grant';end if;
  begin perform public.ywi_612_owner_job_resources(c,o);raise exception 'anonymous allowed';exception when insufficient_privilege then null;end;
  perform set_config('test.uid','10000000-0000-4000-8000-000000000001',true);
  r:=public.ywi_612_owner_job_resources(c,null);
@@ -55,6 +56,18 @@ begin
  r:=public.ywi_612_owner_job_resources(c,o);
  if jsonb_array_length(r->'planned')<>1 or jsonb_array_length(r->'received')<>1 or jsonb_array_length(r->'issued')<>1 or jsonb_array_length(r->'equipment')<>1 then raise exception 'incorrect scoped source totals';end if;
  if r->'issued'->0->>'allocation_evidence'<>'verified' or r->'equipment'->0->>'is_locked_out'<>'true' or r->>'field_release_authorized'<>'false' or r->>'purchase_authorized'<>'false' or r->>'global_stock_balance_verified'<>'false' then raise exception 'unsafe resource receipt';end if;
+ r:=public.ywi_612_owner_equipment_review(c,o,'FIX-QR');
+ if r->>'state'<>'equipment_review' or r->'equipment'->>'is_locked_out'<>'true' or jsonb_array_length(r->'service_tasks')<>1 or r->>'field_release_authorized'<>'false' then raise exception 'equipment QR evidence incorrect';end if;
+ r:=public.ywi_612_owner_equipment_review(c,o,'SHARED-QR');
+ if r->>'state'<>'identifier_unavailable' then raise exception 'shared identifier exposed';end if;
+ if has_function_privilege('anon','public.ywi_612_owner_equipment_review(uuid,uuid,text)','EXECUTE') then raise exception 'anonymous equipment grant';end if;
+ insert into public.work_orders(id,company_id,client_id,client_site_id,work_order_number,status)
+ select ('52000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,c,'30000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001','PAGE-'||n,'scheduled' from generate_series(1,100) n;
+ r:=public.ywi_612_owner_job_resources(c,null);
+ if jsonb_array_length(r->'orders')<>100 or r->>'next_cursor' is null then raise exception 'first page missing';end if;
+ r:=public.ywi_612_owner_job_resources(c,null,(r->>'next_cursor')::uuid);
+ if jsonb_array_length(r->'orders')<>1 or r->>'next_cursor' is not null then raise exception 'second page incorrect';end if;
+
  begin perform public.ywi_612_owner_job_resources(c,'50000000-0000-4000-8000-000000000002');raise exception 'foreign work order allowed';exception when insufficient_privilege then null;end;
 
  if has_table_privilege('authenticated','public.ywi_612_supplier_quote_drafts','INSERT') or has_function_privilege('anon','public.ywi_612_supplier_quotes(uuid,uuid,jsonb)','EXECUTE') then raise exception 'unsafe quote grants';end if;
