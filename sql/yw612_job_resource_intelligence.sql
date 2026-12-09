@@ -1,23 +1,23 @@
 begin;
 -- YW612 initial read-only job resource intelligence. No global inventory,
 -- supplier contacts, other company records, purchasing or ledger writes.
-create function public.ywi_612_owner_job_resources(p_company uuid,p_order uuid default null)
+create function public.ywi_612_owner_job_resources(p_company uuid,p_order uuid default null,p_after uuid default null)
 returns jsonb language plpgsql stable security definer set search_path='' as $f$
-declare a uuid:=auth.uid(); w public.work_orders%rowtype; orders jsonb; planned jsonb:='[]'; received jsonb:='[]'; issued jsonb:='[]'; assets jsonb:='[]'; n integer;
+declare a uuid:=auth.uid(); w public.work_orders%rowtype; orders jsonb; planned jsonb:='[]'; received jsonb:='[]'; issued jsonb:='[]'; assets jsonb:='[]'; n integer; next_cursor uuid;
 begin
  if a is null or not exists(select 1 from public.ywi_companies c join public.profiles p on p.id=c.owner_user_id and p.is_active where c.id=p_company and c.owner_user_id=a) then raise exception 'Active company owner required' using errcode='42501';end if;
  -- Existing company and original customer/property links are the authority.
  if p_order is null then
-  select coalesce(jsonb_agg(to_jsonb(x) order by x.number),'[]') into orders from (
+  select coalesce(jsonb_agg(to_jsonb(x) order by x.id),'[]') into orders from (
    select o.id,o.work_order_number number,o.status from public.work_orders o
    join public.ywi_company_client_links_422 cl on cl.company_id=o.company_id and cl.client_id=o.client_id
    join public.ywi_company_site_links_422 sl on sl.company_id=o.company_id and sl.client_id=o.client_id and sl.client_site_id=o.client_site_id
    join public.clients c on c.id=o.client_id and c.is_active
    join public.client_sites s on s.id=o.client_site_id and s.client_id=o.client_id and s.is_active
-   where o.company_id=p_company order by o.created_at desc,o.id limit 101
+   where o.company_id=p_company and (p_after is null or o.id>p_after) order by o.id limit 101
   ) x;
-  if jsonb_array_length(orders)>100 then raise exception 'More than 100 linked jobs: narrower selection required';end if;
-  return jsonb_build_object('state','choose_order','company_id',p_company,'orders',orders,'stock_posting',false,'purchase_authorized',false);
+  if jsonb_array_length(orders)>100 then orders:=orders-100;next_cursor:=(orders->99->>'id')::uuid;end if;
+  return jsonb_build_object('state','choose_order','company_id',p_company,'orders',orders,'next_cursor',next_cursor,'stock_posting',false,'purchase_authorized',false);
  end if;
  select o.* into w from public.work_orders o
  join public.ywi_company_client_links_422 cl on cl.company_id=o.company_id and cl.client_id=o.client_id
@@ -44,7 +44,7 @@ begin
  and (l.work_order_line_id is null or exists(select 1 from public.work_order_lines a where a.id=l.work_order_line_id and a.work_order_id=w.id and a.material_id=l.material_id))
  order by r.issue_date,r.id,l.line_order,l.id limit 101) x;
  select coalesce(jsonb_agg(to_jsonb(x) order by x.checked_out_at),'[]') into assets from (
- select es.id,ei.equipment_code,ei.equipment_name,es.checked_out_at,es.returned_at,es.verification_status,es.checkout_safety_test_status,
+ select es.id,ei.id equipment_item_id,ei.equipment_code,ei.equipment_name,es.checked_out_at,es.returned_at,es.verification_status,es.checkout_safety_test_status,
  ei.is_locked_out,ei.defect_status,ei.next_service_due_date,ei.next_inspection_due_date,
  exists(select 1 from public.equipment_identifier_registry i where i.equipment_item_id=ei.id) identifier_registered,
  (select count(*) from public.equipment_service_tasks t where t.equipment_item_id=ei.id and t.task_status not in ('completed','resolved','cancelled','closed')) open_service_tasks,
@@ -58,8 +58,8 @@ begin
  if greatest(jsonb_array_length(planned),jsonb_array_length(received),jsonb_array_length(issued),jsonb_array_length(assets))>100 then raise exception 'Resource review exceeds bounded limit';end if;
  return jsonb_build_object('state','job_resources','company_id',p_company,'work_order_id',p_order,'planned',planned,'received',received,'issued',issued,'equipment',assets,'stock_posting',false,'purchase_authorized',false,'field_release_authorized',false,'global_stock_balance_verified',false);
 end $f$;
-revoke all on function public.ywi_612_owner_job_resources(uuid,uuid) from public,anon,authenticated,service_role;
-grant execute on function public.ywi_612_owner_job_resources(uuid,uuid) to authenticated;
+revoke all on function public.ywi_612_owner_job_resources(uuid,uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.ywi_612_owner_job_resources(uuid,uuid,uuid) to authenticated;
 -- Private append-only supplier quote evidence; no purchase order or stock movement.
 create table public.ywi_612_supplier_quote_drafts(
  id uuid primary key,
@@ -110,5 +110,35 @@ begin
 end $f$;
 revoke all on function public.ywi_612_supplier_quotes(uuid,uuid,jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.ywi_612_supplier_quotes(uuid,uuid,jsonb) to authenticated;
+
+-- Resolve scanned or typed equipment identifier only inside the reviewed job's
+-- existing sign-outs. No unrestricted equipment or employee directory lookup.
+create function public.ywi_612_owner_equipment_review(p_company uuid,p_order uuid,p_identifier text)
+returns jsonb language plpgsql stable security definer set search_path='' as $f$
+declare evidence jsonb; matches jsonb; asset jsonb; asset_id bigint; legacy bigint; inspections jsonb; tasks jsonb;
+begin
+ if p_order is null or p_identifier is null or length(btrim(p_identifier)) not between 1 and 180 then raise exception 'Original job and equipment identifier required';end if;
+ evidence:=public.ywi_612_owner_job_resources(p_company,p_order);
+ select coalesce(jsonb_agg(x),'[]') into matches from jsonb_array_elements(evidence->'equipment') x
+ where exists(select 1 from public.equipment_identifier_registry r where r.equipment_item_id=(x->>'equipment_item_id')::bigint and r.identifier_value=btrim(p_identifier));
+ if jsonb_array_length(matches)=0 then return jsonb_build_object('state','identifier_unavailable','company_id',p_company,'work_order_id',p_order,'field_release_authorized',false);end if;
+ -- Several sign-outs for the same asset are allowed; ambiguity across assets is not.
+ asset:=matches->0;asset_id:=(asset->>'equipment_item_id')::bigint;
+ if exists(select 1 from jsonb_array_elements(matches) x where (x->>'equipment_item_id')::bigint<>asset_id) then raise exception 'Ambiguous equipment identifier';end if;
+ select legacy_job_id into legacy from public.work_orders where id=p_order and company_id=p_company;
+ select coalesce(jsonb_agg(to_jsonb(x) order by x.inspection_date desc,x.id),'[]') into inspections from (
+ select i.id,i.inspection_date,i.inspection_stage,i.overall_status,i.safety_critical_failure,i.supervisor_review_status,i.return_to_service_status
+ from public.equipment_daily_inspections i where i.equipment_item_id=asset_id and legacy is not null and i.job_id=legacy order by i.inspection_date desc,i.id limit 101) x;
+ select coalesce(jsonb_agg(to_jsonb(x) order by x.due_at,x.id),'[]') into tasks from (
+ select t.id,t.task_type,t.task_status,t.priority,t.due_at,t.resolved_at
+ from public.equipment_service_tasks t where t.equipment_item_id=asset_id
+ and ((t.source_signout_id is not null and exists(select 1 from jsonb_array_elements(matches) y where (y->>'id')::bigint=t.source_signout_id))
+ or (t.source_signout_id is null and legacy is not null and t.job_id=legacy))
+ order by t.due_at,t.id limit 101) x;
+ if greatest(jsonb_array_length(inspections),jsonb_array_length(tasks))>100 then raise exception 'Equipment evidence exceeds review limit';end if;
+ return jsonb_build_object('state','equipment_review','company_id',p_company,'work_order_id',p_order,'equipment',asset,'inspections',inspections,'service_tasks',tasks,'field_release_authorized',false);
+end $f$;
+revoke all on function public.ywi_612_owner_equipment_review(uuid,uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.ywi_612_owner_equipment_review(uuid,uuid,text) to authenticated;
 
 commit;
