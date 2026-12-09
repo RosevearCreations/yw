@@ -3,16 +3,17 @@
 const el=(tag,value)=>{const n=document.createElement(tag);if(value!==undefined)n.textContent=String(value);return n;};
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 function mount(host,{getClient,allowed,companyId}){
- let epoch=0,busy=false,actor=null,company=null;
+ let epoch=0,busy=false,actor=null,company=null,cursor=null;
  const status=el('p','Refresh the original linked work orders to begin.');status.setAttribute('role','status');
  const orders=el('select');orders.setAttribute('aria-label','Resource review work order');
  const result=el('div'),refresh=el('button','Refresh resource work orders'),review=el('button','Review selected job resources');
+ const more=el('button','Load more work orders');more.type='button';more.hidden=true;
  refresh.type=review.type='button';review.disabled=true;
- host.replaceChildren(el('h3','Materials, inventory & equipment intelligence'),el('p','Review the original job estimates, receipts, issues and equipment checkout evidence. This is not a stock balance, purchase order, invoice or equipment clearance.'),refresh,orders,review,status,result);
- function reset(){epoch++;busy=false;actor=null;company=null;orders.replaceChildren(new Option('Choose linked work order',''));review.disabled=true;refresh.disabled=false;result.replaceChildren();status.textContent='Refresh the original linked work orders to begin.';}
- async function load(order){
+ host.replaceChildren(el('h3','Materials, inventory & equipment intelligence'),el('p','Review the original job estimates, receipts, issues and equipment checkout evidence. This is not a stock balance, purchase order, invoice or equipment clearance.'),refresh,more,orders,review,status,result);
+ function reset(){epoch++;busy=false;actor=null;company=null;cursor=null;more.hidden=true;orders.replaceChildren(new Option('Choose linked work order',''));review.disabled=true;refresh.disabled=false;result.replaceChildren();status.textContent='Refresh the original linked work orders to begin.';}
+ async function load(order,append=false){
   if(busy)return;
-  const g=++epoch,c=companyId();busy=true;refresh.disabled=review.disabled=true;result.replaceChildren();
+  const g=++epoch,c=companyId();busy=true;refresh.disabled=review.disabled=more.disabled=true;result.replaceChildren();
   try{
    const sb=getClient();if(!allowed()||!uuid(c)||!sb?.auth?.getUser||!sb?.rpc)throw Error('Verified company owner required');
    const u=await sb.auth.getUser();const active=()=>g===epoch&&allowed()&&companyId()===c&&host.isConnected;
@@ -20,14 +21,17 @@ function mount(host,{getClient,allowed,companyId}){
    if(u.error||!uuid(u.data?.user?.id))throw Error('Verify your signed-in account');
    if(actor&&(actor!==u.data.user.id||company!==c))throw Error('Workspace changed; refresh');
    actor=u.data.user.id;company=c;
-   const r=await sb.rpc('ywi_612_owner_job_resources',{p_company:c,p_order:order||null});
+   const r=await sb.rpc('ywi_612_owner_job_resources',{p_company:c,p_order:order||null,p_after:append?cursor:null});
    if(!active())return;
    const d=r.data;
    if(r.error||d?.company_id!==c||d.stock_posting!==false||d.purchase_authorized!==false)throw Error(r.error?.message||'No verified job resource receipt');
    if(!order){
     if(d.state!=='choose_order'||!Array.isArray(d.orders)||d.orders.length>100||d.orders.some(o=>!uuid(o.id)))throw Error('Invalid work order roster');
-    orders.replaceChildren(new Option('Choose linked work order',''));for(const o of d.orders)orders.append(new Option(o.number+' · '+o.status,o.id));
-    status.textContent=d.orders.length?d.orders.length+' original linked work order(s).':'No linked work orders. Importing photographs does not create jobs.';
+    if(d.next_cursor!=null&&(!uuid(d.next_cursor)||d.next_cursor===cursor))throw Error('Invalid work order cursor');
+    if(!append)orders.replaceChildren(new Option('Choose linked work order',''));
+    const known=new Set(Array.from(orders.options,o=>o.value));for(const o of d.orders){if(!known.has(o.id)){orders.append(new Option(o.number+' · '+o.status,o.id));known.add(o.id);}}
+    cursor=d.next_cursor||null;more.hidden=!cursor;
+    status.textContent=orders.options.length>1?(orders.options.length-1)+' original linked work order(s) loaded.':'No linked work orders. Importing photographs does not create jobs.';
    }else{
     if(d.state!=='job_resources'||d.work_order_id!==order||d.field_release_authorized!==false||d.global_stock_balance_verified!==false||!['planned','received','issued','equipment'].every(k=>Array.isArray(d[k])&&d[k].length<=100))throw Error('Invalid job resource receipt');
     const groups=[['planned','Planned materials',['description','quantity','received_quantity']],['received','Original receipts',['receipt_number','receipt_status','description','quantity']],['issued','Original material issues',['issue_number','issue_status','description','quantity','usage_type','allocation_evidence']],['equipment','Original equipment sign-outs',['equipment_code','equipment_name','verification_status','checkout_safety_test_status','is_locked_out','defect_status','identifier_registered','next_service_due_date','next_inspection_due_date','open_service_tasks','allocation_evidence','field_release']]];
@@ -61,12 +65,33 @@ function mount(host,{getClient,allowed,companyId}){
       const key=JSON.stringify(p);if(!operation||operation.key!==key)operation={key,id:crypto.randomUUID()};request({...p,operation_id:operation.id});
     });
     qbox.append(el('h4','Private supplier quotation comparison'),el('p','Manually record a supplier quote. This does not contact the supplier, place an order, reserve stock, or post costs.'),wrap('Material',line),wrap('Supplier',supplier),wrap('Quantity',qty),wrap('Unit price',price),wrap('Freight',freight),wrap('Currency',currency),wrap('Valid until',expiry),wrap('Confirm draft',confirmed),refreshQ,saveQ,qs,qrows);result.append(qbox);
+    const ebox=el('section'),identifier=field('Equipment identifier or scanned QR value','text'),lookup=el('button','Review equipment identifier'),er=el('div');
+    identifier.maxLength=180;lookup.type='button';
+    lookup.addEventListener('click',async()=>{
+     if(!current()||lookup.disabled||!identifier.value.trim())return;
+     lookup.disabled=true;er.replaceChildren(el('p','Checking original job-linked equipment…'));
+     try{
+      const u=await sb.auth.getUser();if(!current()||u.error||u.data?.user?.id!==actor)throw Error('Workspace or session changed');
+      const r=await sb.rpc('ywi_612_owner_equipment_review',{p_company:c,p_order:order,p_identifier:identifier.value.trim()});
+      if(!current()||!ebox.isConnected)return;
+      const v=r.data;if(r.error||v?.company_id!==c||v.work_order_id!==order||v.field_release_authorized!==false)throw Error(r.error?.message||'Invalid equipment receipt');
+      if(v.state==='identifier_unavailable'){er.replaceChildren(el('p','Identifier not available for this job. No release authorized.'));return;}
+      if(v.state!=='equipment_review'||!v.equipment||!['inspections','service_tasks'].every(k=>Array.isArray(v[k])&&v[k].length<=100))throw Error('Invalid equipment review');
+      er.replaceChildren(el('p',[v.equipment.equipment_code,v.equipment.equipment_name,'Locked out: '+(v.equipment.is_locked_out??'unknown'),'No field release authorized'].join(' · ')));
+      for(const [key,title,fields] of [['inspections','Job inspections',['inspection_date','inspection_stage','overall_status','safety_critical_failure','return_to_service_status']],['service_tasks','Job service and breakdown tasks',['task_type','task_status','priority','due_at','resolved_at']]]){
+       er.append(el('h5',title+' ('+v[key].length+')'));for(const row of v[key])er.append(el('p',fields.map(k=>k.replaceAll('_',' ')+': '+(row[k]??'not recorded')).join(' · ')));
+      }
+     }catch(e){if(current())er.replaceChildren(el('p','HOLD · '+String(e.message||'Equipment review unavailable')));}
+     finally{lookup.disabled=false;}
+    });
+    ebox.append(el('h4','Equipment QR and maintenance review'),el('p','Enter a code from a scanner or type an identifier. Only equipment already linked to this job can be reviewed. Inspection and service evidence never clears a lockout.'),wrap('Equipment identifier',identifier),lookup,er);result.append(ebox);
+
 
    }
-  }catch(e){if(g===epoch)status.textContent='HOLD · '+String(e.message||'Review unavailable');}finally{if(g===epoch){busy=false;refresh.disabled=false;review.disabled=!orders.value;}}
+  }catch(e){if(g===epoch)status.textContent='HOLD · '+String(e.message||'Review unavailable');}finally{if(g===epoch){busy=false;refresh.disabled=more.disabled=false;review.disabled=!orders.value;}}
  }
  orders.addEventListener('change',()=>{result.replaceChildren();review.disabled=busy||!orders.value;});
- refresh.addEventListener('click',()=>{reset();load(null);});review.addEventListener('click',()=>load(orders.value));
+ refresh.addEventListener('click',()=>{reset();load(null);});review.addEventListener('click',()=>load(orders.value));more.addEventListener('click',()=>{if(cursor)load(null,true);});
  reset();return {reset};
 }
 window.YW612Resources={mount};
