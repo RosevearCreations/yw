@@ -3,7 +3,7 @@ begin;
 -- estimate and property relationship, not a global agreement/employee directory.
 create function public.ywi_616_owner_contract_preview(p_company uuid,p_agreement uuid default null,p_after uuid default null,p_from date default current_date,p_to date default current_date+30,p_plan jsonb default null)
 returns jsonb language plpgsql stable security definer set search_path='' as $f$
-declare a uuid:=auth.uid(); g public.recurring_service_agreements%rowtype; e public.estimates%rowtype; roster jsonb; cursor_id uuid; visits jsonb; invoices jsonb; documents jsonb; deposits jsonb; preview jsonb:=null; target bigint; total bigint; n int; valid int; distinct_dates int;
+declare a uuid:=auth.uid(); g public.recurring_service_agreements%rowtype; estimate_row public.estimates%rowtype; roster jsonb; cursor_id uuid; visits jsonb; invoices jsonb; documents jsonb; deposits jsonb; preview jsonb:=null; target bigint; total bigint; n int; valid int; distinct_dates int;
 begin
  if a is null or not exists(select 1 from public.ywi_companies c join public.profiles p on p.id=c.owner_user_id and p.is_active where c.id=p_company and c.owner_user_id=a) then raise exception 'Active company owner required' using errcode='42501';end if;
  if auth.jwt()->>'aal' is distinct from 'aal2' or not exists(select 1 from auth.sessions s where s.id=nullif(auth.jwt()->>'session_id','')::uuid and s.user_id=a and s.aal::text='aal2' and (s.not_after is null or s.not_after>now())) then raise exception 'Current two-factor company owner session required' using errcode='42501';end if;
@@ -20,7 +20,7 @@ begin
  select r.* into g from public.recurring_service_agreements r join public.estimates e on e.id=r.estimate_id and e.company_id=p_company and e.client_id=r.client_id and e.client_site_id=r.client_site_id
  join public.client_sites s on s.id=r.client_site_id and s.client_id=r.client_id and s.is_active where r.id=p_agreement and yw602_private.dispatch_site_owned_608(p_company,r.client_site_id);
  if not found then raise exception 'Original company agreement and estimate required' using errcode='42501';end if;
- select * into e from public.estimates where id=g.estimate_id;
+ select * into estimate_row from public.estimates where id=g.estimate_id;
  -- Apply original recurrence rules only for this agreement. Explicit holds,
  -- delays and cancelled visits remain visible; none becomes a billable release.
  with base as (
@@ -46,9 +46,9 @@ begin
  and (i.dispatch_id is null or exists(select 1 from public.dispatch_schedule_items d join public.work_orders w on w.id=d.work_order_id and w.company_id=p_company where d.id=i.dispatch_id and w.client_id=g.client_id and w.client_site_id=g.client_site_id and d.client_site_id=g.client_site_id and (i.work_order_id is null or d.work_order_id=i.work_order_id)))
  order by i.invoice_date,i.id limit 101) x;
  select coalesce(jsonb_agg(to_jsonb(x) order by x.id),'[]') into documents from (
- select d.id,d.document_number,d.document_status,d.effective_date,d.expiry_date,(d.signed_at is not null) signature_recorded from public.service_contract_documents d where d.agreement_id=g.id and d.client_id=g.client_id and d.client_site_id=g.client_site_id and (d.estimate_id is null or d.estimate_id=e.id) order by d.id limit 101) x;
+ select d.id,d.document_number,d.document_status,d.effective_date,d.expiry_date,(d.signed_at is not null) signature_recorded from public.service_contract_documents d where d.agreement_id=g.id and d.client_id=g.client_id and d.client_site_id=g.client_site_id and (d.estimate_id is null or d.estimate_id=estimate_row.id) order by d.id limit 101) x;
  select coalesce(jsonb_agg(to_jsonb(x) order by x.id),'[]') into deposits from (
- select d.id,d.requested_amount,d.currency_code,d.deposit_status,d.paid_amount from public.customer_deposit_requests d where d.estimate_id=e.id and d.client_id=g.client_id order by d.id limit 101) x;
+ select d.id,d.requested_amount,d.currency_code,d.deposit_status,d.paid_amount from public.customer_deposit_requests d where d.estimate_id=estimate_row.id and d.client_id=g.client_id order by d.id limit 101) x;
  if greatest(jsonb_array_length(invoices),jsonb_array_length(documents),jsonb_array_length(deposits))>100 then raise exception 'Evidence exceeds bounded review limit';end if;
  -- Explicit hypothetical progress allocation: exact integer cents, no inferred
  -- contract value, tax, deposit netting, milestone approval, or payment.
