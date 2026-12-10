@@ -107,4 +107,39 @@ begin
 end $f$;
 revoke all on function public.ywi_617_replay_demo_invoice(text) from public,anon,authenticated,service_role;
 grant execute on function public.ywi_617_replay_demo_invoice(text) to authenticated;
+-- Persist simulated invoice issuance for one explicitly approved test milestone.
+-- This is not a canonical AR invoice or external customer approval.
+create table yw617_demo_private.milestone_invoice_replays(
+ company_id uuid not null references public.ywi_companies(id), milestone_ref text not null,
+ source_snapshot jsonb not null, receipt jsonb not null, issued_at timestamptz not null default now(),
+ primary key(company_id,milestone_ref)
+);
+alter table yw617_demo_private.milestone_invoice_replays enable row level security;
+revoke all on table yw617_demo_private.milestone_invoice_replays from public,anon,authenticated,service_role;
+create function public.ywi_617_issue_demo_milestone(p_milestone text,p_simulation_approved boolean) returns jsonb language plpgsql security definer set search_path='' as $f$
+declare c uuid:=yw617_demo_private.owner_guard(); m jsonb; contract_row jsonb; siblings jsonb; snap jsonb; old_snap jsonb; receipt jsonb; total bigint; target bigint; subtotal bigint; tax bigint; gross bigint;
+begin
+ if p_simulation_approved is distinct from true or p_milestone is null or p_milestone !~ '^RL-BILL-V2-CON-[0-9]{3}-M[0-9]{2}$' then raise exception 'Explicit simulated milestone approval required';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(c::text,617));
+ select payload into m from yw617_demo_private.source_rows where company_id=c and dataset_id='RL-BILLING-2026-V2' and logical_table='progress_billing_milestones' and fixture_id=p_milestone;
+ if not found then raise exception 'Original milestone not staged';end if;
+ select payload into contract_row from yw617_demo_private.source_rows where company_id=c and dataset_id='RL-BILLING-2026-V2' and logical_table='supplemental_contracts' and fixture_id=m->>'contract_ref';
+ if not found or contract_row->>'billing_model' not in ('seasonal_fixed','milestone') or contract_row->>'currency' is distinct from 'CAD' or contract_row->>'status' is distinct from 'draft_fixture' then raise exception 'Original test contract required';end if;
+ select coalesce(jsonb_agg(payload order by fixture_id),'[]') into siblings from yw617_demo_private.source_rows where company_id=c and dataset_id='RL-BILLING-2026-V2' and logical_table='progress_billing_milestones' and payload->>'contract_ref'=m->>'contract_ref';
+ if jsonb_array_length(siblings) not between 1 and 24 or exists(select 1 from jsonb_array_elements(siblings) x where x->>'approval_required' is distinct from 'true' or x->>'invoice_state' is distinct from 'not_issued' or x->>'posting_allowed' is distinct from 'false' or x->>'external_actions_allowed' is distinct from 'false' or coalesce(x->>'subtotal_cents','') !~ '^[0-9]{1,10}$' or coalesce(x->>'tax_cents_fixture','') !~ '^[0-9]{1,10}$' or coalesce(x->>'gross_cents','') !~ '^[0-9]{1,10}$') then raise exception 'Invalid milestone source rows';end if;
+ if coalesce(contract_row->>'contract_subtotal_cents','') !~ '^[0-9]{1,10}$' then raise exception 'Invalid contract total';end if;
+ target:=(contract_row->>'contract_subtotal_cents')::bigint;
+ select sum((x->>'subtotal_cents')::bigint) into total from jsonb_array_elements(siblings) x;
+ if total<>target or target<1 or target>1000000000 or (select count(distinct x->>'due_on') from jsonb_array_elements(siblings) x)<>jsonb_array_length(siblings) or exists(select 1 from jsonb_array_elements(siblings) x where (x->>'due_on')::date not between (contract_row->>'contract_start')::date and (contract_row->>'contract_end')::date or (x->>'subtotal_cents')::bigint<1 or (x->>'gross_cents')::bigint<>(x->>'subtotal_cents')::bigint+(x->>'tax_cents_fixture')::bigint or (x->>'tax_cents_fixture')::bigint<>round((x->>'subtotal_cents')::numeric*0.13)::bigint or x->>'billing_trigger' is distinct from case when contract_row->>'billing_model'='milestone' then 'approved_milestone' else 'approved_period' end) then raise exception 'Complete balanced test contract and milestones required';end if;
+ subtotal:=(m->>'subtotal_cents')::bigint;tax:=(m->>'tax_cents_fixture')::bigint;gross:=subtotal+tax;
+ snap:=jsonb_build_object('contract',contract_row,'milestones',siblings);
+ select r.source_snapshot,r.receipt into old_snap,receipt from yw617_demo_private.milestone_invoice_replays r where r.company_id=c and r.milestone_ref=p_milestone;
+ if found then if old_snap is distinct from snap then raise exception 'Conflicting milestone replay';end if;return receipt||jsonb_build_object('idempotent_replay',true);end if;
+ receipt:=jsonb_build_object('state','simulated_milestone_invoice_issued','company_id',c,'milestone_ref',p_milestone,'simulated_invoice_number','SIM-'||p_milestone,'subtotal_cents',subtotal,'tax_cents',tax,'gross_cents',gross,'balance_cents',gross,'live_invoice_issued',false,'posting_authorized',false,'external_actions_authorized',false,'idempotent_replay',false);
+ insert into yw617_demo_private.milestone_invoice_replays(company_id,milestone_ref,source_snapshot,receipt) values(c,p_milestone,snap,receipt);
+ return receipt;
+end $f$;
+revoke all on function public.ywi_617_issue_demo_milestone(text,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.ywi_617_issue_demo_milestone(text,boolean) to authenticated;
+
 commit;
