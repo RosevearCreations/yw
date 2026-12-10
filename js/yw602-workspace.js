@@ -8,7 +8,7 @@ const auth=()=>window.YWI_AUTH?.getState?.()||{};
 const roster=()=>window.YWIDualWorkspace?.ownedRoster?.()||[];
 const shell=()=>location.hash==='#sysop'&&window.YWIDualWorkspace?.isSysopVerified?.()===true;
 const company=()=>roster().find(c=>c.id===window.YW579Navigation?.snapshot?.()?.companyId);
-let portal=null,importer=null,resources=null,workforce=null,context='',selected='';
+let portal=null,importer=null,resources=null,workforce=null,coverage=null,context='',selected='';
 const field=[['Landscaping','landscaping','Mowing, gardens and seasonal grounds care'],['Snow services','snow','Snow clearing and plowing'],['Construction','construction','Site grading and project work'],['Arboriculture','arboriculture','Tree care and maintenance'],['Septic','septic','Inspection and service'],['Ponds and parks','parks','Aquatic and recreational facilities']];
 const control=[['Tenant management','tenants','Company enrollment and subscription administration'],['System health','health','Verified technical observations and support'],['Release control','release','Protected deployments and exception tracking'],['Privacy & support','support','Scoped diagnostics, not private company records']];
 function gallery(host,items,mode){
@@ -42,6 +42,10 @@ function init(){
   const panel=make('section');panel.id='yw613Workforce';panel.className='yw602-property-panel';panel.hidden=true;home.after(panel);
   workforce=window.YW613Workforce?.mount(panel,{getClient:()=>window.YWI_SB||window._sb,allowed:()=>auth().isAuthenticated===true&&!shell()&&location.hash==='#company'&&roster().length>0,companyId:()=>company()?.id||selected||(roster().length===1?roster()[0].id:null)});
  }
+ if(home&&!$('yw614Coverage')){
+  const panel=make('section');panel.id='yw614Coverage';panel.className='yw602-property-panel';panel.hidden=true;home.after(panel);
+  coverage=window.YW614Coverage?.mount(panel,{getClient:()=>window.YWI_SB||window._sb,allowed:()=>auth().isAuthenticated===true&&!shell()&&location.hash==='#company'&&roster().length>0,companyId:()=>company()?.id||selected||(roster().length===1?roster()[0].id:null)});
+ }
  const sh=$('sysop');
  if(sh&&!$('yw602ShellGallery')){
   const area=make('section');area.id='yw602ShellGallery';area.hidden=true;area.className='yw602-control-home';
@@ -58,7 +62,7 @@ function sync(){
  const contextRole=isShell?'Verified Sysop':c?'Company Owner':String(a.roleLabel||a.role||'Account');
  const header=$('headerSessionName');if(header&&signed)header.textContent=identity+' ('+contextRole+')';
  const next=!signed?'guest':isShell?'shell:'+a.user.id:'company:'+a.user.id+':'+(c?.id||'');
- if(next!==context){portal?.reset();importer?.reset();resources?.reset();workforce?.reset();context=next;}
+ if(next!==context){portal?.reset();importer?.reset();resources?.reset();workforce?.reset();coverage?.reset();context=next;}
  const band=$('yw602Context');if(band){band.hidden=!signed;band.className=isShell?'yw602-context shell':'yw602-context company';band.replaceChildren(make('strong',isShell?'YARD WORKERS SHELL · SaaS provider':c?c.name+' · Company workspace':'COMPANY WORKSPACE · select an authorized company'),make('span',identity+' · '+contextRole));}
  root.dataset.yw602Mode=!signed?'guest':isShell?'shell':'company';
  if($('workspace550CompanyLink'))$('workspace550CompanyLink').textContent='Company workspaces';
@@ -67,6 +71,7 @@ function sync(){
  if($('yw610OwnerImport'))$('yw610OwnerImport').hidden=!(signed&&!isShell&&location.hash==='#company'&&c?.id==='03bcf48e-a4f5-4427-9aba-b0f91f39b16b');
  if($('yw612Resources'))$('yw612Resources').hidden=!(signed&&!isShell&&location.hash==='#company'&&c);
  if($('yw613Workforce'))$('yw613Workforce').hidden=!(signed&&!isShell&&location.hash==='#company'&&c);
+ if($('yw614Coverage'))$('yw614Coverage').hidden=!(signed&&!isShell&&location.hash==='#company'&&c);
  if($('yw602OwnerPortal'))$('yw602OwnerPortal').hidden=!(signed&&!isShell&&location.hash==='#company'&&c);
  if($('yw602ShellGallery'))$('yw602ShellGallery').hidden=!isShell;
  if($('yw579ModuleTier'))$('yw579ModuleTier').inert=isShell;
