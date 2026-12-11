@@ -28,7 +28,7 @@ begin
   if jsonb_typeof(roles) is distinct from 'array' or jsonb_array_length(roles)>4 or exists(select 1 from jsonb_array_elements(roles) v where jsonb_typeof(v)<>'string' or v#>>'{}' not in ('manager','dispatcher','crew','bookkeeper')) or (select count(distinct v) from jsonb_array_elements(roles)v)<>jsonb_array_length(roles) then raise exception 'Choose supported planned staff roles';end if;
   clean:=jsonb_build_object('company_name',name,'region',region,'country',country,'timezone',zone,'services',(select jsonb_agg(v order by v) from jsonb_array_elements(services)v),'roles',(select coalesce(jsonb_agg(v order by v),'[]'::jsonb) from jsonb_array_elements(roles)v));
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(a::text,622));
-  select * into x from yw622_private.registration_requests where applicant_id=a;
+  select * into x from yw622_private.registration_requests where applicant_id=a for update;
   if found then
    if x.setup is distinct from clean then
     if x.status<>'needs_changes' then raise exception 'Existing registration requires review before changes';end if;
