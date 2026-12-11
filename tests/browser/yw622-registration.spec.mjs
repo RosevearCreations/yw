@@ -1,0 +1,20 @@
+import {test,expect} from '@playwright/test';
+import fs from 'node:fs';
+const source=fs.readFileSync('js/yw622-registration.js','utf8');
+test('guided registration requires confirmation and shows no activation',async({page})=>{
+ await page.setContent('<section id="host"></section>');await page.evaluate(()=>{location.hash='company';});await page.addScriptTag({content:source});
+ await page.evaluate(()=>{const id='10000000-0000-4000-8000-000000000001',safe={company_created:false,roles_granted:false,services_enabled:false,subscription_created:false};window.YWI_AUTH={getState:()=>({isAuthenticated:true,user:{id}})};window.YWI_SB={auth:{getUser:async()=>({data:{user:{id}}})},rpc:async(n,p)=>({data:{...safe,state:'registration_intake',applicant_id:id,status:p.p_setup?'submitted':'not_submitted',request_id:p.p_setup?'20000000-0000-4000-8000-000000000001':null,setup:p.p_setup}})};window.YW622Registration.mount(document.querySelector('#host'));});
+ await page.getByRole('button',{name:'Load my registration'}).click();
+ await page.getByLabel('Company name',{exact:true}).fill('Test Company');
+ await page.getByLabel('Province / state / service region').fill('Ontario');
+ await page.getByRole('button',{name:'Next step'}).click();
+ await page.getByLabel('Landscaping',{exact:true}).check();
+ await page.getByRole('button',{name:'Next step'}).click();
+ await page.getByLabel('Dispatcher',{exact:true}).check();
+ await page.getByRole('button',{name:'Submit company setup'}).click();
+ await expect(page.getByRole('status')).toContainText('Confirm setup');
+ await page.getByLabel('Confirm requested setup').check();
+ await page.getByRole('button',{name:'Submit company setup'}).click();
+ await expect(page.getByRole('status')).toContainText('submitted');
+ await expect(page.getByText('No company or subscription has been activated.')).toBeVisible();
+});
