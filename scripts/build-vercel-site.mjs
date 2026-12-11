@@ -12,6 +12,7 @@ const files = [
   'help.html',
   'property-portal.html',
   'theme-yw602.css',
+  'theme-yw620.css',
   'app.js',
   'style.css',
   'build494-command.css',
