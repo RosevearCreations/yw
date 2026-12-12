@@ -1,0 +1,44 @@
+\set ON_ERROR_STOP on
+create role anon nologin;
+create role authenticated nologin;
+create role service_role nologin bypassrls;
+create schema auth;
+create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('test.uid',true),'')::uuid$$;
+create function auth.jwt() returns jsonb language sql stable as $$select coalesce(nullif(current_setting('test.jwt',true),''),'{}')::jsonb$$;
+create table auth.users(id uuid primary key,email_confirmed_at timestamptz);
+create table auth.sessions(id uuid primary key,user_id uuid,aal text,not_after timestamptz);
+create table public.profiles(id uuid primary key,is_active boolean,role text);
+create table public.ywi_platform_administrators_489(user_id uuid primary key);
+create function public.ywi_is_platform_administrator_489() returns boolean language sql stable as $$select exists(select 1 from public.ywi_platform_administrators_489 a join public.profiles p on p.id=a.user_id where a.user_id=auth.uid() and p.is_active and p.role='admin')$$;
+insert into auth.users values('10000000-0000-4000-8000-000000000001',now()),('10000000-0000-4000-8000-000000000002',now()),('10000000-0000-4000-8000-000000000003',now());
+insert into public.profiles values('10000000-0000-4000-8000-000000000001',true,'employee'),('10000000-0000-4000-8000-000000000002',true,'admin'),('10000000-0000-4000-8000-000000000003',true,'employee');
+insert into public.ywi_platform_administrators_489 values('10000000-0000-4000-8000-000000000002');
+insert into auth.sessions values('90000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001','aal2',now()+interval '1 day'),('90000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000002','aal2',now()+interval '1 day'),('90000000-0000-4000-8000-000000000003','10000000-0000-4000-8000-000000000003','aal2',now()+interval '1 day');
+\ir ../sql/yw622_company_registration.sql
+begin;
+do $$declare d jsonb; req uuid; setup jsonb:='{"company_name":"Test contractor","country":"CA","region":"Ontario","timezone":"America/Toronto","services":["landscape","snow_removal"],"roles":["dispatcher","crew"],"confirmed":true}';
+begin
+ if has_function_privilege('anon','public.ywi_622_registration(jsonb)','EXECUTE') or has_function_privilege('anon','public.ywi_622_registration_review(uuid)','EXECUTE') or has_table_privilege('authenticated','yw622_private.registration_requests','INSERT') then raise exception 'Unsafe grants';end if;
+ begin perform public.ywi_622_registration();raise exception 'Anonymous accepted';exception when insufficient_privilege then null;end;
+ perform set_config('test.uid','10000000-0000-4000-8000-000000000001',true);
+ begin perform public.ywi_622_registration();raise exception 'AAL1 accepted';exception when insufficient_privilege then null;end;
+ perform set_config('test.jwt','{"aal":"aal2","session_id":"90000000-0000-4000-8000-000000000001"}',true);
+ d:=public.ywi_622_registration();if d->>'status'<>'not_submitted' then raise exception 'Unexpected prior request';end if;
+ begin perform public.ywi_622_registration(setup||'{"roles":["admin"]}');raise exception 'Admin role accepted';exception when raise_exception then if sqlerrm not like 'Choose supported planned staff roles%' then raise;end if;end;
+ begin perform public.ywi_622_registration(setup||'{"company_created":true}');raise exception 'Provisioning injection accepted';exception when raise_exception then if sqlerrm not like 'Confirm the requested company setup%' then raise;end if;end;
+ d:=public.ywi_622_registration(setup);req:=(d->>'request_id')::uuid;
+ if d->>'status'<>'submitted' or d->>'company_created'<>'false' or d->>'roles_granted'<>'false' or d->>'services_enabled'<>'false' or d->>'subscription_created'<>'false' then raise exception 'Invalid submission';end if;
+ d:=public.ywi_622_registration(setup);if (d->>'request_id')::uuid<>req or (select count(*) from yw622_private.registration_requests)<>1 then raise exception 'Duplicate request';end if;
+ begin perform public.ywi_622_registration_review();raise exception 'Applicant reviewed queue';exception when insufficient_privilege then null;end;
+ perform set_config('test.uid','10000000-0000-4000-8000-000000000003',true);perform set_config('test.jwt','{"aal":"aal2","session_id":"90000000-0000-4000-8000-000000000003"}',true);
+ d:=public.ywi_622_registration();if d->>'status'<>'not_submitted' then raise exception 'Foreign applicant data returned';end if;
+ begin perform public.ywi_622_registration_decision(req,'reviewed');raise exception 'Foreign approval accepted';exception when insufficient_privilege then null;end;
+ perform set_config('test.uid','10000000-0000-4000-8000-000000000002',true);perform set_config('test.jwt','{"aal":"aal2","session_id":"90000000-0000-4000-8000-000000000002"}',true);
+ d:=public.ywi_622_registration_review();if jsonb_array_length(d->'requests')<>1 then raise exception 'Review roster mismatch';end if;
+ d:=public.ywi_622_registration_decision(req,'needs_changes');if d->>'status'<>'needs_changes' then raise exception 'Decision mismatch';end if;
+ perform set_config('test.uid','10000000-0000-4000-8000-000000000001',true);perform set_config('test.jwt','{"aal":"aal2","session_id":"90000000-0000-4000-8000-000000000001"}',true);
+ d:=public.ywi_622_registration(setup||'{"region":"Southern Ontario"}');if d->>'status'<>'submitted' or (d->>'request_id')::uuid<>req then raise exception 'Correction not linked';end if;
+ perform set_config('test.uid','10000000-0000-4000-8000-000000000002',true);perform set_config('test.jwt','{"aal":"aal2","session_id":"90000000-0000-4000-8000-000000000002"}',true);
+ d:=public.ywi_622_registration_decision(req,'reviewed');if d->>'status'<>'reviewed' or d->>'company_created'<>'false' then raise exception 'Review invalid';end if;
+end$$;
+rollback;
