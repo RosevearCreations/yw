@@ -28,6 +28,13 @@
   return Object.freeze({state:'OWNER_PRIVATE_DRAFT_PREVIEW',draft:Object.freeze(copy),
    previewAllowed:true,published:false,reviewApproved:false,customerAccess:false});
  }
+ const serviceLabels=Object.freeze({landscape:'Landscaping',snow_removal:'Snow removal',snow_plowing:'Snow plowing',construction:'Construction',arboriculture:'Arboriculture',septic:'Septic services',water_parks:'Aquatic & recreation'});
+ function inspectCatalogue(review,companyId){
+  const keys=review?.enabledServices;
+  if(!uuid(companyId)||review?.verified!==true||review.companyId!==companyId||!Array.isArray(keys)||keys.length>7||new Set(keys).size!==keys.length||keys.some(k=>!Object.hasOwn(serviceLabels,k)))
+   return Object.freeze({state:'CATALOGUE_UNVERIFIED',services:[]});
+  return Object.freeze({state:'PRIVATE_CATALOGUE_PREVIEW',services:Object.freeze(Object.keys(serviceLabels).filter(k=>keys.includes(k)).map(k=>Object.freeze({key:k,label:serviceLabels[k]})))});
+ }
  function inspectReview({draft,items,hash}={}){
   if(draft?.state!=='OWNER_PRIVATE_DRAFT_PREVIEW'||!Array.isArray(items)||
     items.length!==4||items.some(x=>x!==true)||
@@ -102,6 +109,12 @@
    const desc=el('p',p.draft.public_description);
    const footer=el('p','Draft URL path: /'+p.draft.site_slug+' · Theme: '+p.draft.theme_name);
    display.append(tag,h,hero,desc,footer);
+   const catalogue=inspectCatalogue(nav(),company);
+   const section=el('section');section.append(el('h4','Managed launch · private service catalogue'));
+   if(catalogue.state!=='PRIVATE_CATALOGUE_PREVIEW')section.append(el('p','Service catalogue unavailable: refresh the verified company service registry.'));
+   else if(!catalogue.services.length)section.append(el('p','No verified enabled services. No services will be advertised.'));
+   else{const list=el('ul');for(const service of catalogue.services)list.append(el('li',service.label));section.append(list);}
+   section.append(el('p','Domain, approved mailbox, enquiry routing, invitations and publication approval are not verified by this preview. No public changes.'));display.append(section);
    const line=el('p','SHA-256 review digest: '+digest);
    line.className='yw586-digest';host?.append(display,line);
    say('Owner-only draft preview loaded. Verify independent publication checklist; no public website changed.');
@@ -146,7 +159,7 @@
    document.addEventListener(event,()=>clear());
   window.addEventListener('hashchange',()=>{if(location.hash==='#sysop')clear();});
   document.addEventListener('change',e=>{if(e?.target?.id==='yw579CompanySelect')clear();});
-  window.YW586SiteReview=Object.freeze({inspectDraft,inspectReview,clear,
+  window.YW586SiteReview=Object.freeze({inspectDraft,inspectReview,inspectCatalogue,clear,
    snapshot:()=>({state:state.preview?.state||'HOLD',
     digest:state.digest,publicSitePublished:false,reviewApproved:false})});
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount,{once:true});
