@@ -95,7 +95,7 @@ test('YW586 owner preview opens only after true original owner-bound draft and c
  await page.evaluate(({owner,company})=>{
   document.documentElement.dataset.ywSurface='company';
   window.YWI_AUTH={getState:()=>({isAuthenticated:true,user:{id:owner}})};
-  window.YW579Navigation={snapshot:()=>({verified:true,companyId:company})};
+  window.YW579Navigation={snapshot:()=>({verified:true,companyId:company,enabledServices:['landscape','snow_removal']})};
   window.YW584CompanySupport={snapshot:()=>({state:'OWNER_STAGED_PRIVATE_DRAFTS',companyId:company})};
   window.YWIDualWorkspace={snapshot:()=>({ownedCompanies:1})};
   window.TextEncoder=TextEncoder;
@@ -118,6 +118,10 @@ test('YW586 owner preview opens only after true original owner-bound draft and c
  await expect(page.locator('#yw586PreviewBody')).toContainText('Owner Private Landscaping');
  await expect(page.locator('#yw586PreviewBody')).toContainText('NOT PUBLISHED');
  await expect(page.locator('#yw586PreviewBody')).toContainText('SHA-256 review digest');
+ await expect(page.locator('#yw586PreviewBody').getByRole('listitem')).toHaveText(['Landscaping','Snow removal']);
+ await expect(page.locator('#yw586PreviewBody')).not.toContainText('Snow plowing');
+ const invalid=await page.evaluate(company=>[window.YW586SiteReview.inspectCatalogue({verified:true,companyId:company,enabledServices:['landscape','unknown']},company).state,window.YW586SiteReview.inspectCatalogue({verified:true,companyId:'b0000000-0000-4000-8000-000000000002',enabledServices:['landscape']},company).state,window.YW586SiteReview.inspectCatalogue({verified:true,companyId:company,enabledServices:['landscape','landscape']},company).state],company);
+ expect(invalid).toEqual(['CATALOGUE_UNVERIFIED','CATALOGUE_UNVERIFIED','CATALOGUE_UNVERIFIED']);
  for(const item of await page.locator('[data-yw586-check]').all()) await item.check();
  await page.getByRole('button',{name:'Check local review readiness'}).click();
  await expect(page.locator('#yw586PreviewStatus')).toContainText('STILL PRIVATE');
