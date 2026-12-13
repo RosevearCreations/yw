@@ -109,5 +109,5 @@ test('YW630 search preserves keyboard focus and never enables restricted work ar
  await search.fill('not-a-match');await expect(page.getByText('0 work areas shown')).toBeVisible();
  await page.getByRole('button',{name:'Finance',exact:true}).click();await expect(search).toHaveValue('');
  for(const width of [320,390,768,1440]){await page.setViewportSize({width,height:900});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();}
- await page.evaluate(()=>{location.hash='sysop';document.dispatchEvent(new Event('ywi:route-shown'));});await expect(page.locator('#yw620Navigation')).toBeHidden();await expect(search).toHaveValue('');
+ await search.fill('payroll');await page.evaluate(()=>{location.hash='sysop';document.dispatchEvent(new Event('ywi:route-shown'));});await expect(page.locator('#yw620Navigation')).toBeHidden();await expect(page.locator('#yw630WorkAreaSearch')).toHaveValue('');
 });
