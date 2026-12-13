@@ -17,14 +17,16 @@ for(const width of [390,768,1440])test('independent property permissions at '+wi
  await page.evaluate(()=>{window.portal=window.YW602PropertyPortal.mount(document.querySelector('#portal'),{getClient:()=>window.sb});});
  await page.getByRole('button',{name:'Refresh authorized properties'}).click();
  await expect(page.getByRole('status')).toContainText('2 authorized properties');
+ const search=page.getByRole('searchbox',{name:'Search authorized properties'});await search.fill('north');await expect(page.getByText('1 of 2 authorized properties match.')).toBeVisible();await expect(page.locator('select[name=property] option')).toHaveCount(2);
  await page.locator('select[name=property]').selectOption(id(10)+':'+id(20));
  await expect(page.getByText('Approval authority · per quote')).toContainText('$70.00');
  await expect(page.getByRole('button',{name:'Accept this quote'})).toBeVisible();
+ await search.fill('south');await expect(page.getByText('1 of 2 authorized properties match; current selection retained.')).toBeVisible();await expect(page.locator('select[name=property]')).toHaveValue(id(10)+':'+id(20));expect(await page.evaluate(()=>window.calls.length)).toBe(2);
  await page.locator('select[name=property]').selectOption(id(10)+':'+id(21));
  await expect(page.getByRole('heading',{name:'South property · site contact'})).toBeVisible();
  await expect(page.getByRole('button',{name:'Accept this quote'})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'Submit zone service request'})).toHaveCount(0);
  await expect(page.locator('#portal')).not.toContainText('Mulch north bed');
  await page.evaluate(()=>window.portal.reset());
- await expect(page.locator('#portal')).not.toContainText('South property');
+ await expect(page.locator('#portal')).not.toContainText('South property');await expect(search).toHaveValue('');await expect(search).toBeDisabled();
 });
