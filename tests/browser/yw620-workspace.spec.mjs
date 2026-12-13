@@ -3,7 +3,7 @@ import fs from 'node:fs';
 const navigation=fs.readFileSync('js/yw620-company-navigation.js','utf8');
 const ledger=fs.readFileSync('js/yw620-ledger-review.js','utf8');
 const css=fs.readFileSync('theme-yw620.css','utf8');
-test('five owner categories, seven service tiles, focused finance, no bypass',async({page})=>{
+test('six owner categories, verified service tiles, focused finance, no bypass',async({page})=>{
  await page.setContent('<header><div id="yw579TierHost"><div id="yw579ModuleTier"><p id="yw579ServiceStatus"></p></div><div id="yw579ToolsTier"></div></div></header><section class="yw602-property-panel" id="yw620Ledger">Ledger detail</section><section class="yw602-property-panel" id="yw619Costs">Cost detail</section>');
  await page.evaluate(()=>{
  location.hash='company';
@@ -16,11 +16,12 @@ test('five owner categories, seven service tiles, focused finance, no bypass',as
  });
  await page.addStyleTag({content:css});await page.addScriptTag({content:navigation});
  const nav=page.getByRole('navigation',{name:'Company main categories'});
- await expect(nav.getByRole('button')).toHaveCount(5);
+ await expect(nav.getByRole('button')).toHaveCount(6);
  await expect(nav.getByRole('button',{name:'Today',exact:true})).toHaveAttribute('aria-pressed','true');
  await expect(page.getByRole('button',{name:/Jobs & dispatch/})).toBeDisabled();
  await nav.getByRole('button',{name:'Services',exact:true}).click();
- await expect(page.getByRole('button',{name:/Not verified \/ enabled/})).toHaveCount(7);
+ await expect(page.getByRole('button',{name:/Refresh company services/})).toBeVisible();
+ await expect(page.getByRole('button',{name:/Not verified \/ enabled/})).toHaveCount(0);
  await nav.getByRole('button',{name:'Finance',exact:true}).click();
  await page.getByRole('button',{name:/General ledger/}).click();
  await expect(page.locator('#yw620Ledger')).toBeVisible();
@@ -42,4 +43,35 @@ test('ledger reports fixture limitations and discrepancy status',async({page})=>
  await page.getByRole('button',{name:'Reconcile simulated ledger'}).click();
  await expect(page.getByRole('status')).toContainText('HOLD');
  await expect(page.getByRole('status')).toContainText('No tax filing, independent bank verification or live posting');
+});
+
+test('YW628 tenant cards survive non-company hash, restore brand, and hide disabled services',async({page})=>{
+ await page.setContent('<header><div class="header-top"><h1>Yard Workers Inc. Southern Ontario Operations</h1></div><div id="yw579TierHost"><div id="yw579WorkspaceTier">Legacy workspace</div><div id="yw579ModuleTier"><p id="yw579ServiceStatus">Legacy module menu</p></div><div id="yw579ToolsTier">Legacy tools</div></div></header><div class="slave-shell-banner">Provider architecture</div><nav id="mobileQuickNav">Old shortcuts</nav>');
+ await page.evaluate(()=>{
+ location.hash='jobs';
+ const c='03bcf48e-a4f5-4427-9aba-b0f91f39b16b';
+ window.YWI_AUTH={getState:()=>({isAuthenticated:true,user:{id:'fixture'},role:'owner'})};
+ window.YWIDualWorkspace={ownedRoster:()=>[{id:c,name:'Rosevear Landscaping'}],isSysopVerified:()=>false};
+ window.YW579Navigation={snapshot:()=>({companyId:c,verified:true,enabledServices:['landscape']}),available:k=>k==='landscape',choose:k=>{window.__chosen=k;}};
+ window.YWISecurity={canViewSection:id=>['today','jobs','toolbox','inspect'].includes(id)};
+ window.YWIRouter={showSection:id=>{location.hash=id;document.dispatchEvent(new Event('ywi:route-shown'));}};
+ });
+ await page.addStyleTag({content:css});await page.addScriptTag({content:navigation});
+ await expect(page.getByRole('heading',{name:'Rosevear Landscaping',exact:true})).toBeVisible();
+ await expect(page.getByText('Powered by Yard Workers')).toBeVisible();
+ await expect(page.locator('#yw620Navigation')).toBeVisible();
+ await expect(page.locator('#yw579WorkspaceTier')).toBeHidden();
+ await expect(page.locator('#yw579ModuleTier')).toBeHidden();
+ await expect(page.locator('.slave-shell-banner')).toBeHidden();
+ await page.getByRole('button',{name:'Safety / OHSA',exact:true}).click();
+ await expect(page.getByRole('button',{name:/Toolbox talks/})).toBeEnabled();
+ await expect(page.getByRole('button',{name:/Safety reports/})).toBeDisabled();
+ await page.getByRole('button',{name:'Services',exact:true}).click();
+ await expect(page.getByRole('button',{name:/Landscaping Mowing/})).toBeVisible();
+ await expect(page.getByRole('button',{name:/Snow plowing Commercial/})).toHaveCount(0);
+ await page.evaluate(()=>{location.hash='jobs';document.dispatchEvent(new Event('ywi:route-shown'));});
+ await expect(page.locator('#yw620Navigation')).toBeVisible();
+ await page.evaluate(()=>{location.hash='sysop';document.dispatchEvent(new Event('ywi:route-shown'));});
+ await expect(page.locator('#yw620Navigation')).toBeHidden();
+ await expect(page.getByRole('heading',{name:'Yard Workers Inc. Southern Ontario Operations'})).toBeVisible();
 });
