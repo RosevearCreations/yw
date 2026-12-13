@@ -46,3 +46,16 @@ html[data-yw620-workspace=active] #yw579TierHost{border:0;background:none;paddin
 html[data-yw620-workspace=active] #yw579TierHost .yw579-tier{border:0;background:none;box-shadow:none;padding:0;margin:0}
 #yw620PoweredBy{font-size:.8rem;opacity:.72;white-space:nowrap}
 #yw620PoweredBy[hidden]{display:none!important}
+
+/* YW630: visible keyboard focus, predictable wrapping and reduced motion. */
+#yw620Navigation .yw630-search-label{display:flex;flex-direction:column;gap:6px;font-weight:600;color:#e9f6f4;max-width:32rem}
+#yw630WorkAreaSearch{box-sizing:border-box;width:100%;min-height:44px;padding:10px 12px;border:1px solid #83aaa9;border-radius:9px;background:#102830;color:#f1fbfa;font:inherit}
+#yw630WorkAreaSearch::placeholder{color:#b6cfce}
+#yw630WorkAreaSearch:focus-visible{outline:3px solid #f4d89e;outline-offset:3px}
+#yw620Navigation .yw630-search-count{font-size:.82rem;color:#c6e0e0;margin:6px 0}
+#yw620Navigation .yw620-tile[hidden]{display:none!important}
+#yw620Navigation .yw620-tile strong,#yw620Navigation .yw620-tile small,#yw620Navigation .yw620-tabs button{overflow-wrap:anywhere}
+#yw620Navigation .yw620-tile:disabled{opacity:1;background:#233b43;color:#d2e0e1;border-style:dashed}
+#yw620Navigation .yw620-tile:disabled .yw620-card-state{color:#d4e4e4}
+@media(max-width:768px){#yw620Navigation .yw620-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(prefers-reduced-motion:reduce){#yw620Navigation *,#yw620Navigation *::before,#yw620Navigation *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

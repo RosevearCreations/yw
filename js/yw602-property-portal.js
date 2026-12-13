@@ -15,12 +15,16 @@ const validRect=z=>[z.x,z.y,z.w,z.h].every(Number.isInteger)&&z.x>=0&&z.y>=0&&z.
 function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>null}={}){
  let generation=0,actor='',roster=[],selected=null,data=null,busy=false,nonce=null;
  const message=el('p','Select Refresh authorized properties to begin.');message.setAttribute('role','status');
+ const propertySearch=input('property_search','search',false),searchStatus=el('p');propertySearch.maxLength=100;propertySearch.autocomplete='off';propertySearch.disabled=true;searchStatus.setAttribute('aria-live','polite');
  const picker=select('property',[]),refresh=button('Refresh authorized properties',()=>load()),body=el('div');body.className='yw602-property-body';
  const h=el('h3','Private property maps & service extras');
  const secret=el('section');secret.hidden=true;secret.className='yw602-change';
- host.replaceChildren(h,el('p','View only authorized properties. Select an existing zone and work order to request a change. Pricing and approval never automatically release crew work or post an invoice.'),refresh,label('Property',picker),message,secret,body);
+ host.replaceChildren(h,el('p','View only authorized properties. Select an existing zone and work order to request a change. Pricing and approval never automatically release crew work or post an invoice.'),refresh,label('Search authorized properties',propertySearch),searchStatus,label('Property',picker),message,secret,body);
  const current=(g,id)=>generation===g&&allowed()&&actor===id;
- function reset(){generation++;actor='';roster=[];selected=null;data=null;busy=false;nonce=null;secret.replaceChildren();secret.hidden=true;body.replaceChildren();picker.replaceChildren(new Option('Choose…',''));message.textContent='Workspace changed. Refresh to verify access.';refresh.disabled=false;}
+ const key=p=>p.company_id+':'+p.site_id;
+ function filterProperties(){const chosen=picker.value,words=propertySearch.value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);const visible=roster.filter(p=>words.every(w=>(p.company_name+' '+p.site_name+' '+p.access_role.replaceAll('_',' ')).toLocaleLowerCase().includes(w)));const keep=roster.find(p=>key(p)===chosen);picker.replaceChildren(new Option('Choose…',''));for(const p of visible)picker.append(new Option(p.company_name+' · '+p.site_name+' · '+p.access_role,key(p)));if(keep&&!visible.includes(keep))picker.append(new Option(keep.company_name+' · '+keep.site_name+' · '+keep.access_role+' (current selection)',key(keep)));if(keep)picker.value=chosen;searchStatus.textContent=visible.length+' of '+roster.length+' authorized properties match'+(keep&&!visible.includes(keep)?'; current selection retained.':'.');}
+ propertySearch.addEventListener('input',filterProperties);
+ function reset(){generation++;actor='';roster=[];selected=null;data=null;busy=false;nonce=null;secret.replaceChildren();secret.hidden=true;body.replaceChildren();picker.replaceChildren(new Option('Choose…',''));propertySearch.value='';propertySearch.disabled=true;searchStatus.textContent='';message.textContent='Workspace changed. Refresh to verify access.';refresh.disabled=false;}
  async function call(action,payload,g,id){
   const sb=getClient();if(!allowed()||!sb?.auth?.getUser||!sb?.rpc)throw Error('Sign in to the authorized workspace');
   const auth=await sb.auth.getUser();
@@ -39,7 +43,7 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
    const res=await call('list',{},g,actor);
    if(res.state!=='authorized_properties'||!Array.isArray(res.properties)||res.properties.length>100||res.properties.some(p=>!uuid(p.company_id)||!uuid(p.site_id)||typeof p.site_name!=='string'||!['owner','manager','payer','resident','property_owner','site_contact'].includes(p.access_role)))throw Error('Invalid property roster');
    roster=res.properties.filter(p=>companyOnly?p.access_role==='owner'&&p.company_id===companyId():p.access_role!=='owner');
-   for(const p of roster)picker.append(new Option(p.company_name+' · '+p.site_name+' · '+p.access_role,p.company_id+':'+p.site_id));
+   propertySearch.disabled=!roster.length;filterProperties();
    message.textContent=roster.length?roster.length+' authorized properties · choose a property and its independent role.':'No authorized properties are available. No sample data has been substituted.';
   }catch(e){if(g===generation)message.textContent='HOLD · '+e.message;}
   finally{if(g===generation){busy=false;refresh.disabled=false;}}

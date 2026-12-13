@@ -96,3 +96,18 @@ test('YW629 service configuration and connection review do not gate local compan
  await page.getByRole('button',{name:'Today',exact:true}).click();
  await expect(page.getByRole('button',{name:/Jobs & dispatch/})).toBeEnabled();
 });
+
+test('YW630 search preserves keyboard focus and never enables restricted work areas',async({page})=>{
+ await page.setContent('<header><div id="yw579TierHost"></div></header>');
+ await page.evaluate(()=>{location.hash='company';const id='fixture-company';window.YWI_AUTH={getState:()=>({isAuthenticated:true,user:{id:'fixture'},role:'owner'})};window.YWIDualWorkspace={ownedRoster:()=>[{id,name:'Rosevear Landscaping'}]};window.YW579Navigation={snapshot:()=>({companyId:id})};window.YWISecurity={canViewSection:id=>id==='today'};window.YWIRouter={showSection:id=>{window.opened=id;}};});
+ await page.addStyleTag({content:css});await page.addScriptTag({content:navigation});
+ const search=page.getByRole('searchbox',{name:'Find a work area'});
+ await search.fill('dispatch');await expect(page.getByRole('button',{name:/Jobs & dispatch/})).toBeDisabled();await expect(page.getByRole('button',{name:/Appointments & tasks/})).toBeHidden();
+ await search.fill('appointments');const card=page.getByRole('button',{name:/Appointments & tasks/});await card.focus();
+ await page.evaluate(()=>{for(let i=0;i<10;i++)document.dispatchEvent(new Event('ywi:module-permissions-changed'));});
+ await expect(card).toBeFocused();await card.press('Enter');expect(await page.evaluate(()=>window.opened)).toBe('today');
+ await search.fill('not-a-match');await expect(page.getByText('0 work areas shown')).toBeVisible();
+ await page.getByRole('button',{name:'Finance',exact:true}).click();await expect(search).toHaveValue('');
+ for(const width of [320,390,768,1440]){await page.setViewportSize({width,height:900});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();}
+ await search.fill('payroll');await page.evaluate(()=>{location.hash='sysop';document.dispatchEvent(new Event('ywi:route-shown'));});await expect(page.locator('#yw620Navigation')).toBeHidden();await expect(page.locator('#yw630WorkAreaSearch')).toHaveValue('');
+});
