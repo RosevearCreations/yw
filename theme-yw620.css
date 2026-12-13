@@ -4,7 +4,7 @@
 #yw620Navigation::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(110deg,#102831d9,#163b41e8),url('/images/yw602/field.webp') center top/cover no-repeat;opacity:.7;pointer-events:none}
 #yw620Navigation>small{color:#9bc8c3;letter-spacing:.14em;font-weight:700;font-size:.7rem}
 #yw620Navigation h2{color:#f2fcf9;margin:8px 0 16px;font-size:clamp(1.3rem,2.5vw,2rem)}
-#yw620Navigation .yw620-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0 0 18px}
+#yw620Navigation .yw620-tabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin:0 0 18px}
 #yw620Navigation .yw620-tabs button{min-height:48px;border-radius:10px;border:1px solid #53717a;background:#1b3941;color:#eaf4f5;font-weight:700;padding:8px 4px;cursor:pointer}
 #yw620Navigation .yw620-tabs button[aria-pressed=true]{background:#9bd9ce;color:#0b3035;border-color:#c9f9ee;box-shadow:0 0 18px #73d6c52b}
 #yw620Navigation>p{font-size:.9rem;color:#c6e0e0;line-height:1.5}
@@ -18,7 +18,7 @@
 #yw620Navigation .yw620-tile:not(:disabled):hover{border-color:#a4e3d6;background:#2b515a}
 #yw620Navigation button:focus-visible{outline:3px solid #f4d89e;outline-offset:3px}
 html[data-yw620-workspace=active] #yw602CompanyHome{display:none!important}
-html[data-yw620-workspace=active] .yw602-property-panel:not(.yw620-selected-panel){display:none!important}
+html[data-yw620-workspace=active][data-yw620-home=true] .yw602-property-panel:not(.yw620-selected-panel){display:none!important}
 html[data-yw620-workspace=active] #mainNav,html[data-yw620-workspace=active] #mainMenuToggle,html[data-yw620-workspace=active] #moduleSectionNav{display:none!important}
 html[data-yw620-workspace=active]:not([data-yw620-category=Services]) #yw579ModuleTier,html[data-yw620-workspace=active]:not([data-yw620-category=Services]) #yw579ToolsTier{display:none!important}
 html[data-yw620-workspace=active][data-yw620-category=Services] #yw579ServiceNav{display:none!important}
@@ -29,3 +29,20 @@ html[data-yw620-workspace=active] #yw579TierHost .yw579-tier{grid-template-colum
 #yw620Ledger section{overflow-x:auto;margin-top:1rem}
 @media(max-width:600px){#yw620Navigation .yw620-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}#yw620Navigation .yw620-grid{grid-template-columns:repeat(2,minmax(0,1fr))}#yw620Navigation .yw620-tile{min-height:155px;padding:10px}#yw620Navigation .yw620-tabs button{font-size:.86rem}}
 @media(max-width:350px){#yw620Navigation .yw620-grid{grid-template-columns:1fr}}
+
+/* Tenant-owned presentation: no provider architecture labels or legacy tier stack. */
+html[data-yw620-workspace=active] .slave-shell-banner,
+html[data-yw620-workspace=active] #mobileQuickNav,
+html[data-yw620-workspace=active] #yw579ModuleTier,
+html[data-yw620-workspace=active] #yw579RefreshServices,
+html[data-yw620-workspace=active] #yw602Context,
+html[data-yw620-workspace=active] #yw622Registration,
+html[data-yw620-workspace=active] .header-session-actions a[href="/customer.html"] {display:none!important}
+html[data-yw620-workspace=active]:not([data-yw620-switcher=true]) #yw579WorkspaceTier{display:none!important}
+html[data-yw620-workspace=active]:not([data-yw620-service-tools=true]) #yw579ToolsTier{display:none!important}
+html[data-yw620-workspace=active][data-yw620-service-tools=true] #yw579ServiceTools:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px}
+html[data-yw620-workspace=active] #yw579ServiceTools button{min-height:66px;border-radius:12px;white-space:normal}
+html[data-yw620-workspace=active] #yw579TierHost{border:0;background:none;padding:0;margin:0;box-shadow:none}
+html[data-yw620-workspace=active] #yw579TierHost .yw579-tier{border:0;background:none;box-shadow:none;padding:0;margin:0}
+#yw620PoweredBy{font-size:.8rem;opacity:.72;white-space:nowrap}
+#yw620PoweredBy[hidden]{display:none!important}
