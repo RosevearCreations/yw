@@ -22,7 +22,8 @@ async function setup(page,{width=1366,foreign=false,denied=false}={}){
    {key:'snow_removal',label:'Snow Removal',target:'owner450Snow'},
    {key:'septic',label:'Septic Services',target:'owner451Septic'}];
   const modules=[...services];
-  window.YWI443={modules,specialties:[
+  const keys=['landscape','construction','water_parks','snow_removal','snow_plowing','septic','arboriculture'];
+  window.YWI443={keys,modules,specialties:[
     {key:'ponds',label:'Custom Ponds',route:'ponds'},
     {key:'skateparks',label:'Skateparks',route:'skateparks'}],
    inspect:(data,options)=>data.company_id===options.companyId&&options.jobsAllowed?{
@@ -33,8 +34,8 @@ async function setup(page,{width=1366,foreign=false,denied=false}={}){
   window.__queries=[];window.__writes=[];
   window._sb={auth:{getUser:async()=>({data:{user:auth.user},error:null})},
    from:table=>{window.__queries.push(table);return{
-    select(){return this},order(){return this},
-    limit:async()=>({data:[{id:company,name:'Rosevear Landscaping',owner_user_id:foreign?'foreign':actor}],error:null}),
+    select(){return this},order(){return this},eq(){return this},
+    limit:async()=>({data:table==='ywi_company_service_modules'?keys.map(module_key=>({company_id:company,module_key,enabled:services.some(s=>s.key===module_key)})):[{id:company,name:'Rosevear Landscaping',owner_user_id:foreign?'foreign':actor}],error:null}),
     insert(){window.__writes.push('insert')},update(){window.__writes.push('update')}
    }},
    rpc:async(name,params)=>{window.__queries.push(name);
@@ -89,4 +90,14 @@ test('YW579 Forest Green and Antique Gold themes preserve UI-only appearance',as
   expect(await page.evaluate(()=>document.documentElement.dataset.ywTheme)).toBe(key);
  }
  expect(await page.evaluate(()=>window.__writes)).toEqual([]);
+});
+
+test('YW629 owner settings remain readable when operational registry is denied',async({page})=>{
+ await setup(page,{denied:true});
+ await expect(page.locator('#yw579ServiceStatus')).toContainText('3 enabled');
+ expect(await page.evaluate(()=>window.YW579Navigation.snapshot())).toMatchObject({settingsVerified:true,configuredCount:3,verified:false,enabledServices:[]});
+ await expect(page.locator('#yw579ServiceNav button')).toHaveCount(0);
+ expect(await page.evaluate(()=>window.__writes)).toEqual([]);
+ await page.evaluate(()=>{window.__session.isAuthenticated=false;window.__session.user=null;document.dispatchEvent(new Event('ywi:auth-changed'));});
+ expect(await page.evaluate(()=>window.YW579Navigation.snapshot().settingsVerified)).toBe(false);
 });

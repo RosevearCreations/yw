@@ -10,7 +10,7 @@ const sec=()=>window.YWISecurity||null;
 const snapshot=()=>window.YWIDualWorkspace?.snapshot?.()||{};
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(x);
 const el=(tag,txt)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;return n;};
-const state={epoch:0,loading:false,actor:'',companies:[],companyId:'',review:null,service:'',timer:null};
+const state={epoch:0,loading:false,actor:'',companies:[],companyId:'',review:null,registry:null,service:'',timer:null};
 const isPlatform=()=>location.hash==='#sysop'||root.dataset.ywSurface==='platform';
 const signed=()=>auth().isAuthenticated===true&&uuid(auth().user?.id);
 const owner=()=>signed()&&!isPlatform()&&snapshot().ownedCompanies>0;
@@ -25,7 +25,7 @@ const available=service=>owner()&&recent()&&state.companyId&&
   state.review?.companyId===state.companyId&&
   state.review.services.some(s=>s.key===service);
 function clearNavigation(msg='Service modules require verified company ownership and a current company registry.'){
- state.review=null;state.service='';root.removeAttribute('data-yw579-service');
+ state.review=null;state.registry=null;state.service='';root.removeAttribute('data-yw579-service');
  for(const id of ['yw579ServiceNav','yw579PlanningNav','yw579ServiceTools']){
   const n=$(id);if(n){n.replaceChildren();n.hidden=true;}
  }
@@ -123,7 +123,7 @@ function choose(key){
 }
 async function refresh(){
  const epoch=++state.epoch,subject=auth().user?.id||'';
- state.loading=true;state.review=null;state.service='';
+ state.loading=true;state.review=null;state.registry=null;state.service='';
  root.removeAttribute('data-yw579-service');showServiceNav();
  if(!owner()){
   clearNavigation(isPlatform()?'Platform scope: no tenant service or financial records.':
@@ -135,8 +135,7 @@ async function refresh(){
   const sb=window.YWI_SB||window._sb;
   if(!sb?.auth?.getUser||!sb?.rpc||!sb?.from||!window.YWI443?.inspect)
    throw Error('Original service registry not available');
-  if(!sec()?.canViewModule?.('jobs',role(),'view'))
-   throw Error('Jobs module view access required for service navigation');
+
   const user=await sb.auth.getUser();
   if(epoch!==state.epoch||!owner()||auth().user?.id!==subject)return;
   if(user.error||user.data?.user?.id!==subject)throw Error('Authenticated identity mismatch');
@@ -159,12 +158,24 @@ async function refresh(){
   }
   if(label)label.hidden=false;
   const companyId=state.companyId;
+  // Existing 420 owner RLS read is independent of Jobs and any Master service.
+  // Never convert a configuration read into operational authorization.
+  const registry=await sb.from('ywi_company_service_modules').select('company_id,module_key,enabled').eq('company_id',companyId).limit(8);
+  if(epoch!==state.epoch||!owner()||auth().user?.id!==subject||state.companyId!==companyId)return;
+  const keys=window.YWI443.keys;
+  if(registry.error||!Array.isArray(registry.data)||!Array.isArray(keys)||registry.data.length!==keys.length||new Set(registry.data.map(x=>x?.module_key)).size!==keys.length||registry.data.some(x=>x?.company_id!==companyId||!keys.includes(x.module_key)||typeof x.enabled!=='boolean'))throw Error('Owner service settings unavailable');
+  state.registry={companyId,readAt:Date.now(),enabled:registry.data.filter(x=>x.enabled).map(x=>x.module_key)};
+  const configured=state.registry.enabled.length;
+  if(!sec()?.canViewModule?.('jobs',role(),'view')){
+   status('HOLD · Company service settings verified: '+configured+' enabled. Operational access is not verified.');return;
+  }
   const response=await sb.rpc('ywi_rpc_pms_navigation_443',{p_company_id:companyId});
   if(epoch!==state.epoch||!owner()||auth().user?.id!==subject||state.companyId!==companyId)return;
-  if(response.error||!response.data)throw Error('Original company service registry unavailable');
+  if(response.error||!response.data){status('HOLD · Company service settings verified: '+configured+' enabled. Operational access is not verified.');return;}
   const review=window.YWI443.inspect(response.data,{companyId,
    jobsAllowed:sec()?.canViewModule?.('jobs',role(),'view')===true});
   if(review?.state!=='verified_navigation_only')throw Error(review?.reason||'Registry verification failed');
+  if(review.services.length!==configured||review.services.some(x=>!state.registry.enabled.includes(x.key)))throw Error('Service settings changed; refresh required');
   state.review=review;showServiceNav();
   status('Company verified · '+review.services.length+' enabled / '+review.disabled.length+
    ' disabled service modules. Planning tools are separate from paid service entitlements.');
@@ -203,5 +214,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 else init();
 window.YW579Navigation=Object.freeze({refresh,choose,reset,available,
  snapshot:()=>({loading:state.loading,companyId:state.companyId,
-  verified:recent(),enabledServices:recent()?state.review.services.map(x=>x.key):[],selectedService:state.service})});
+  verified:owner()&&recent(),enabledServices:owner()&&recent()?state.review.services.map(x=>x.key):[],selectedService:state.service,
+  settingsVerified:owner()&&state.registry?.companyId===state.companyId&&Date.now()-state.registry.readAt<240000,
+  configuredCount:owner()&&state.registry?.companyId===state.companyId&&Date.now()-state.registry.readAt<240000?state.registry.enabled.length:null})});
 })();
