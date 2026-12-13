@@ -167,11 +167,11 @@ async function refresh(){
   state.registry={companyId,readAt:Date.now(),enabled:registry.data.filter(x=>x.enabled).map(x=>x.module_key)};
   const configured=state.registry.enabled.length;
   if(!sec()?.canViewModule?.('jobs',role(),'view')){
-   status('Company service settings verified: '+configured+' enabled. Operational access is not verified.');return;
+   status('HOLD · Company service settings verified: '+configured+' enabled. Operational access is not verified.');return;
   }
   const response=await sb.rpc('ywi_rpc_pms_navigation_443',{p_company_id:companyId});
   if(epoch!==state.epoch||!owner()||auth().user?.id!==subject||state.companyId!==companyId)return;
-  if(response.error||!response.data){status('Company service settings verified: '+configured+' enabled. Operational access is not verified.');return;}
+  if(response.error||!response.data){status('HOLD · Company service settings verified: '+configured+' enabled. Operational access is not verified.');return;}
   const review=window.YWI443.inspect(response.data,{companyId,
    jobsAllowed:sec()?.canViewModule?.('jobs',role(),'view')===true});
   if(review?.state!=='verified_navigation_only')throw Error(review?.reason||'Registry verification failed');
