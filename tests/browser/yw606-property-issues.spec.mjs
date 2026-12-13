@@ -41,3 +41,26 @@ for(const width of [390,768,1440])test('YW606 private service reports and zone m
  await page.evaluate(()=>window.portal.reset());
  await expect(page.locator('#portal')).not.toContainText('North bed needs attention');
 });
+
+test('YW628 owner condition timeline shows only authorized zone history and withholds inconsistent events',async({page})=>{
+ await page.setContent('<section id="portal"></section>');
+ await page.evaluate(({actor,company,site,north,south,issue})=>{
+  const row={id:issue,zone_id:north,kind:'maintenance',priority:'routine',description:'Recorded north drainage observation',status:'acknowledged',revision:2,updated_at:'2026-12-02T18:00:00Z',timeline:[{revision:1,status:'reported',recorded_at:'2026-12-01T18:00:00Z'},{revision:2,status:'acknowledged',recorded_at:'2026-12-02T18:00:00Z',note:'Office review only'}]};
+  window.bad=false;
+  window.sb={auth:{getUser:async()=>({data:{user:{id:actor}}})},rpc:async(name,{p_action})=>p_action==='list'?{data:{state:'authorized_properties',properties:[{company_id:company,site_id:site,company_name:'Fixture contractor',site_name:'Fixture property',access_role:'owner'}]}}:{data:{state:'property_overview',company_id:company,site_id:site,access_role:'owner',billing_performed:false,zones:[{id:north,zone_name:'North bed'},{id:south,zone_name:'South bed'}],work_orders:[],changes:[],service_issues:[window.bad?{...row,revision:3}:row]}}};
+ },{actor:id(1),company:id(10),site:id(20),north:id(40),south:id(41),issue:id(50)});
+ await page.addScriptTag({content:fs.readFileSync('js/yw602-property-portal.js','utf8')});
+ await page.evaluate(company=>window.YW602PropertyPortal.mount(document.querySelector('#portal'),{getClient:()=>window.sb,allowed:()=>true,companyOnly:true,companyId:()=>company}),id(10));
+ await page.getByRole('button',{name:'Refresh authorized properties'}).click();
+ await page.locator('select[name=property]').selectOption(id(10)+':'+id(20));
+ const history=page.locator('section').filter({has:page.getByRole('heading',{name:'Property condition history',exact:true})}).last();
+ await expect(history.getByRole('listitem')).toHaveCount(2);
+ await expect(history.getByRole('listitem').first()).toContainText('acknowledged');
+ await page.locator('select[name=condition_history_zone]').selectOption(id(41));
+ await expect(history).toContainText('No recorded condition events for this selection.');
+ await page.evaluate(()=>window.bad=true);
+ await page.getByRole('button',{name:'Refresh authorized properties'}).click();
+ await page.locator('select[name=property]').selectOption(id(10)+':'+id(20));
+ await expect(history).toContainText('Condition history withheld');
+ await expect(history.getByRole('listitem')).toHaveCount(0);
+});
