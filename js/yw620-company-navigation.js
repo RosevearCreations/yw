@@ -29,7 +29,7 @@ function render(){if(!host)return;const c=activeCompany();host.hidden=!c;if(bran
  if(category==='Services'){
  const registry=window.YW579Navigation?.snapshot?.();
  if(registry?.verified!==true||registry.companyId!==c.id){
-  status.textContent='Company services could not be verified. No service access inferred.';
+  status.textContent=registry?.settingsVerified===true&&registry.companyId===c.id?registry.configuredCount+' of 7 services configured. Operational access is not verified; no service access inferred.':'Company services could not be verified. No service access inferred.';
   grid.append(card('Refresh company services','Check the original company registry','↻',()=>window.YW579Navigation?.refresh?.(),true,'Refresh'));
  }else{
   const enabled=serviceCards.filter(([,key])=>window.YW579Navigation?.available?.(key)===true);
@@ -37,6 +37,8 @@ function render(){if(!host)return;const c=activeCompany();host.hidden=!c;if(bran
   for(const [title,key,desc,symbol] of enabled)grid.append(card(title,desc,symbol,()=>{if(window.YW579Navigation?.available?.(key)!==true)return;if(!home())window.YWIRouter?.showSection?.('company');window.YW579Navigation.choose(key);render();},true,'Open service'));
  }
  }
+ if(category==='Services'&&allowedRoute('settings'))grid.append(card('Company service settings','Review the existing audited company service settings','⚙',()=>{if(activeCompany()?.id!==c.id||!allowedRoute('settings'))return;window.YWIRouter?.showSection?.('settings');const p=$('owner420');if(p?.tagName==='DETAILS'){p.open=true;p.scrollIntoView?.({block:'start',behavior:'auto'});}},true,'Open settings'));
+ if(category==='Management'&&allowedRoute('jobs'))grid.append(card('Integration continuity','Optional signed connection evidence; local work does not depend on this review','↔',()=>{if(activeCompany()?.id!==c.id||!allowedRoute('jobs'))return;window.YWIRouter?.showSection?.('jobs');const p=$('yw601Panel'),field=$('yw601Company');if(p?.tagName==='DETAILS'&&field){field.value=c.id;p.open=true;p.scrollIntoView?.({block:'start',behavior:'auto'});}},true,'Review connection'));
  for(const [title,kind,id,desc,symbol] of entries[category]){const ok=kind==='panel'?(home()?visiblePanel(id):!!$(id)):allowedRoute(id);grid.append(card(title,desc,symbol,()=>{if(!activeCompany())return;if(kind==='route'){if(allowedRoute(id))window.YWIRouter?.showSection?.(id);return;}if(!home())window.YWIRouter?.showSection?.('company');if(!visiblePanel(id))return;selected=id;setFilter();$(id)?.scrollIntoView?.({block:'start',behavior:'auto'});},ok,ok?(kind==='panel'?'Open review':'Open workspace'):'Not available to this session'));}
  if(selected&&home()&&!visiblePanel(selected))selected='';setFilter();
 }

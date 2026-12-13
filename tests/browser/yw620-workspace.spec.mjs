@@ -75,3 +75,24 @@ test('YW628 tenant cards survive non-company hash, restore brand, and hide disab
  await expect(page.locator('#yw620Navigation')).toBeHidden();
  await expect(page.getByRole('heading',{name:'Yard Workers Inc. Southern Ontario Operations'})).toBeVisible();
 });
+
+test('YW629 service configuration and connection review do not gate local company work',async({page})=>{
+ await page.setContent('<header><div id="yw579TierHost"></div></header><details id="owner420"><summary>Settings</summary></details><details id="yw601Panel"><summary>Connection</summary><input id="yw601Company"></details>');
+ await page.evaluate(()=>{
+  location.hash='company';const id='03bcf48e-a4f5-4427-9aba-b0f91f39b16b';
+  window.YWI_AUTH={getState:()=>({isAuthenticated:true,user:{id:'fixture'},role:'owner'})};
+  window.YWIDualWorkspace={ownedRoster:()=>[{id,name:'Rosevear Landscaping'}]};
+  window.YW579Navigation={snapshot:()=>({companyId:id,verified:false,settingsVerified:true,configuredCount:0}),available:()=>false};
+  window.YWISecurity={canViewSection:()=>true};window.YWIRouter={showSection:id=>{window.__opened=id;}};
+ });
+ await page.addScriptTag({content:navigation});
+ await page.getByRole('button',{name:'Services',exact:true}).click();
+ await expect(page.getByRole('status')).toContainText('0 of 7 services configured');
+ await page.getByRole('button',{name:/Company service settings/}).click();
+ expect(await page.evaluate(()=>window.__opened)).toBe('settings');
+ await page.getByRole('button',{name:'Management',exact:true}).click();
+ await page.getByRole('button',{name:/Integration continuity/}).click();
+ await expect(page.locator('#yw601Company')).toHaveValue('03bcf48e-a4f5-4427-9aba-b0f91f39b16b');
+ await page.getByRole('button',{name:'Today',exact:true}).click();
+ await expect(page.getByRole('button',{name:/Jobs & dispatch/})).toBeEnabled();
+});
