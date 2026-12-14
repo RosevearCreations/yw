@@ -1,0 +1,52 @@
+import {readFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+// Runs ONLY after the YW617 isolated CI harness, in its disposable database.
+if(process.env.PGDATABASE!=='yw617_ci'||process.env.PGHOST!=='127.0.0.1')throw new Error('Isolated CI database required');
+const source=readFileSync('scripts/yw623-work-order-binding-preflight.sql','utf8').trim().replace(/;\s*$/,'');
+const sql=`
+begin;
+alter table public.ywi_companies add column name text;
+update public.ywi_companies set name='Rosevear Landscaping' where id='03bcf48e-a4f5-4427-9aba-b0f91f39b16b';
+create table public.clients(id uuid primary key);
+create table public.client_sites(id uuid primary key,client_id uuid not null references public.clients);
+create table public.client_site_zones(id uuid primary key,client_site_id uuid not null references public.client_sites);
+create table public.ywi_company_client_links_422(company_id uuid,client_id uuid,primary key(company_id,client_id));
+create table public.work_orders(company_id uuid,work_order_number text);
+create table public.ywi_company_service_modules(company_id uuid,enabled boolean);
+insert into public.clients values('30000000-0000-4000-8000-000000000001');
+insert into public.client_sites values('40000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001');
+insert into public.client_site_zones values('40000000-0000-4000-8000-000000000002','40000000-0000-4000-8000-000000000001');
+insert into public.ywi_company_client_links_422 values('03bcf48e-a4f5-4427-9aba-b0f91f39b16b','30000000-0000-4000-8000-000000000001');
+with fixtures(logical_table,fixture_id,payload) as (values
+ ('customer_test_profiles','RL-C001','{"existing_customer_uuid":"30000000-0000-4000-8000-000000000001"}'::jsonb),
+ ('property_references','RL-P001','{"existing_property_uuid":"40000000-0000-4000-8000-000000000001","existing_customer_uuid":"30000000-0000-4000-8000-000000000001","customer_ref":"RL-C001"}'::jsonb),
+ ('zone_references','RL-P001:driveway','{"property_ref":"RL-P001"}'::jsonb),
+ ('quotations','Q1','{"customer_ref":"RL-C001","property_ref":"RL-P001","service_key":"landscape"}'::jsonb),
+ ('bookings','B1','{"quotation_ref":"Q1","customer_ref":"RL-C001","property_ref":"RL-P001","zone_ref":"RL-P001:driveway","service_key":"landscape","crew_ref":"C1"}'::jsonb),
+ ('crews','C1','{"service_key":"landscape"}'::jsonb),
+ ('work_orders','W1','{"quotation_ref":"Q1","booking_ref":"B1","crew_ref":"C1","customer_ref":"RL-C001","property_ref":"RL-P001","zone_ref":"RL-P001:driveway","service_key":"landscape","status":"scheduled_fixture","currency":"CAD","subtotal_cad":"100","tax_cad":"13","total_cad":"113","field_release_authorized":false}'::jsonb),
+ ('work_order_lines','L1','{"work_order_ref":"W1","line_total_cad":"100"}'::jsonb)
+) insert into yw617_demo_private.source_rows(company_id,dataset_id,logical_table,fixture_id,payload)
+ select '03bcf48e-a4f5-4427-9aba-b0f91f39b16b','RL-OPS-2026-V1',logical_table,fixture_id,payload||jsonb_build_object('fixture_id',fixture_id,'company_id','03bcf48e-a4f5-4427-9aba-b0f91f39b16b','dataset_id','RL-OPS-2026-V1','synthetic',true) from fixtures;
+create temporary view binding_result as ${source};
+do $$begin
+ if not exists(select 1 from binding_result where source_jobs=1 and mapped_jobs=1 and mapped_line_count=1 and pilot_mapped_jobs=1 and jsonb_array_length(pilot_plan)=1 and mapping_state='MAPPING_INCOMPLETE' and not import_executed and not field_release_authorized and not financial_posting_authorized) then raise exception 'Valid binding or incomplete dataset guard failed';end if;
+ update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{line_total_cad}','"bad"') where fixture_id='L1';
+ if not exists(select 1 from binding_result where mapped_jobs=0 and amount_errors=1) then raise exception 'Malformed amount accepted';end if;
+ update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{line_total_cad}','"100"') where fixture_id='L1';
+ update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{crew_ref}','"other"') where fixture_id='B1';
+ if not exists(select 1 from binding_result where mapped_jobs=0 and dependency_errors=1) then raise exception 'Wrong crew accepted';end if;
+ update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{crew_ref}','"C1"') where fixture_id='B1';
+ delete from public.ywi_company_client_links_422;
+ if not exists(select 1 from binding_result where mapped_jobs=0 and binding_errors=1) then raise exception 'Unlinked customer accepted';end if;
+ insert into public.ywi_company_client_links_422 values('03bcf48e-a4f5-4427-9aba-b0f91f39b16b','30000000-0000-4000-8000-000000000001');
+ update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{field_release_authorized}','true') where fixture_id='W1';
+ if not exists(select 1 from binding_result where mapped_jobs=0 and unsafe_source_rows=1) then raise exception 'Field authorization accepted';end if;
+ update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{field_release_authorized}','false') where fixture_id='W1';
+ insert into public.work_orders values('03bcf48e-a4f5-4427-9aba-b0f91f39b16b','W1');
+ if not exists(select 1 from binding_result where mapped_jobs=0 and existing_number_conflicts=1) then raise exception 'Duplicate canonical job accepted';end if;
+end$$;
+rollback;
+`;
+execFileSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:sql,stdio:['pipe','inherit','inherit']});
+console.log('YW623 canonical binding preflight checks passed');
