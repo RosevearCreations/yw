@@ -41,6 +41,13 @@ jobs:
           PGPORT: "5432"
           PGUSER: postgres
           PGDATABASE: yw617_ci
+      - run: node scripts/yw623-isolated-pilot-insert.mjs
+        env:
+          PGPASSWORD: ci-only-not-a-production-secret
+          PGHOST: 127.0.0.1
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGDATABASE: yw617_ci
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
