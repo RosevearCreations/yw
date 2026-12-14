@@ -90,6 +90,33 @@ function mount(host,{getClient,allowed=()=>true,companyOnly=false,companyId=()=>
   }
   if(map.childElementCount)body.append(map);else body.append(el('p','No map geometry has been published for this property.'));
   body.append(label('Property zone',zoneSelect));
+  if(role==='owner'&&companyOnly){
+   const history=el('section');history.className='yw602-change';history.append(el('h4','Property condition history'),el('p','Recorded property issue history from the authorized property response. This is not a verified photo survey, weather observation, or complete historical audit.'));
+   const filter=select('condition_history_zone',[['all','All property zones'],...zones.map(z=>[z.id,z.zone_name])]);filter.value='all';
+   const output=el('div');history.append(label('Condition history zone',filter),output);
+   const validTime=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T/.test(v)&&Number.isFinite(Date.parse(v));
+   const statusAllowed=new Set(['reported','acknowledged','scheduled','in_progress','completed','closed','withdrawn']);
+   function showHistory(){
+    output.replaceChildren();const source=data.service_issues;
+    if(!Array.isArray(source)||source.length>100){output.append(el('p','Condition history unavailable; no history inferred.'));return;}
+    const zoneIds=new Set(zones.map(z=>z.id)),ids=new Set(),events=[];
+    for(const i of source){
+     if(!uuid(i?.id)||ids.has(i.id)||!zoneIds.has(i.zone_id)||typeof i.description!=='string'||!statusAllowed.has(i.status)||!Number.isSafeInteger(i.revision)||i.revision<1||!Array.isArray(i.timeline)||i.timeline.length!==i.revision||i.timeline.length>100){output.append(el('p','Condition history withheld: incomplete or inconsistent property issue evidence.'));return;}
+     ids.add(i.id);let prior=-Infinity;
+     for(const [idx,e] of i.timeline.entries()){
+      if(e?.revision!==idx+1||!validTime(e.recorded_at)||Date.parse(e.recorded_at)<prior||!statusAllowed.has(e.status)||(e.note!=null&&typeof e.note!=='string')){output.append(el('p','Condition history withheld: inconsistent event sequence.'));return;}
+      prior=Date.parse(e.recorded_at);events.push({zone:i.zone_id,issue:i.id,kind:i.kind,description:i.description,revision:e.revision,status:e.status,at:e.recorded_at,note:e.note});
+     }
+     if(i.timeline.at(-1)?.status!==i.status){output.append(el('p','Condition history withheld: final state differs from source.'));return;}
+    }
+    const visible=events.filter(e=>filter.value==='all'||e.zone===filter.value).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)||a.issue.localeCompare(b.issue)||b.revision-a.revision);
+    if(!visible.length){output.append(el('p','No recorded condition events for this selection.'));return;}
+    const list=el('ol');for(const e of visible){const row=el('li');row.append(el('strong',zones.find(z=>z.id===e.zone)?.zone_name+' · '+e.status.replaceAll('_',' ')),el('p',new Date(e.at).toLocaleString()+' · '+e.description+(e.note?' · '+e.note:'')));list.append(row);}output.append(list);
+    if(source.length===100)output.append(el('p','Source limit reached; older records may be omitted.'));
+   }
+   filter.addEventListener('change',showHistory);showHistory();
+   history.append(el('p','Repeat photo viewpoints, verified rainfall and drainage observations, photo comparisons and private QR reports are not available in this review. Do not infer a condition change or recommend work solely from this timeline.'));body.append(history);
+  }
   if(role==='owner'&&window.YW611Protection){
    const protection=el('section');body.append(protection);
    const g=generation,id=actor,p=selected;
