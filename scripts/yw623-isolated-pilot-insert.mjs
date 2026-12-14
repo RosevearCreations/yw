@@ -1,0 +1,113 @@
+import {readFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+// Only disposable GitHub CI Postgres; never a production migration or import entrypoint.
+if(process.env.PGDATABASE!=='yw617_ci'||process.env.PGHOST!=='127.0.0.1'||process.env.GITHUB_ACTIONS!=='true')throw Error('Disposable CI database required');
+const read=p=>readFileSync(p,'utf8');
+const get=(p,n)=>{
+ const s=read(p),start=s.indexOf('create or replace function public.'+n+'('),end=s.indexOf('end $$;',start);
+ if(start<0||end<0)throw Error('Original guard missing: '+n);
+ return s.slice(start,end+7);
+};
+const guards=[
+ get('sql/company_customer_property_continuity_422.sql','ywi_422_assert_owner'),
+ get('sql/company_customer_property_continuity_422.sql','ywi_422_assert_link'),
+ get('sql/pms_septic_arboriculture_451.sql','ywi_421_assert_company_new_work'),
+ get('sql/company_customer_property_continuity_422.sql','ywi_421_before_new_work'),
+ get('sql/company_new_work_entitlement_421.sql','ywi_421_receipt_new_work')
+].join('\n');
+// Minimized exact monetary projection of eight original RL-P001 staged jobs, 2026-12-14.
+// Identifiers here are fictional fixture refs only. No production UUIDs, addresses or credentials.
+const jobs=Array.from({length:8},(_,i)=>{
+ const snow=i>=4,quote=[1,2,3,5,6,7,8,10][i],ref='RL-DEMO-WO-'+String(i+1).padStart(4,'0');
+ return {ref,quote:'RL-DEMO-QUO-'+String(quote).padStart(4,'0'),booking:'RL-DEMO-BKG-'+String(quote).padStart(4,'0'),service:snow?'snow_removal':'landscape',source_status:[3,7].includes(i)?'scheduled_fixture':'completed_fixture',subtotal:snow?'310.88':'620.00',tax:snow?'40.41':'80.60',total:snow?'351.29':'700.60',lines:(snow?[['labour','4','62.00','248.00'],['equipment','2','30.00','60.00'],['material','2','1.44','2.88']]:[['labour','6','65.00','390.00'],['equipment','3','45.00','135.00'],['material','2','47.50','95.00']]).map(([type,quantity,price,total],j)=>({ref:'RL-DEMO-WOL-'+String(i*3+j+1).padStart(4,'0'),type,quantity,price,total}))};
+});
+const literal=JSON.stringify(jobs).replaceAll("'","''");
+const sql=`
+begin;
+do $$begin if current_database()<>'yw617_ci' then raise exception 'Wrong database';end if;end$$;
+-- Minimal canonical-shaped tables; exercise original production guard functions,
+-- not a claim of complete migration/trigger parity or real field workflow.
+alter table public.profiles add column role text;
+update public.profiles set role='owner';
+create table public.app_profile_module_permissions(profile_id uuid,module_key text,access_level text,primary key(profile_id,module_key));
+create table public.app_role_module_permissions(role text,module_key text,access_level text,primary key(role,module_key));
+create table public.clients(id uuid primary key,is_active boolean not null default true);
+create table public.client_sites(id uuid primary key,client_id uuid not null references public.clients,is_active boolean not null default true);
+create table public.ywi_company_client_links_422(company_id uuid,client_id uuid,primary key(company_id,client_id));
+create table public.ywi_company_site_links_422(company_id uuid,client_id uuid,client_site_id uuid,primary key(company_id,client_id,client_site_id));
+create table public.ywi_company_service_modules(company_id uuid,module_key text,enabled boolean not null,primary key(company_id,module_key));
+create table public.estimates(id uuid primary key,company_id uuid not null,service_module_key text not null,client_id uuid,client_site_id uuid,status text not null,estimate_number text unique not null,foreign key(company_id,service_module_key) references public.ywi_company_service_modules);
+create table public.work_orders(id uuid primary key,company_id uuid not null,service_module_key text not null,client_id uuid,client_site_id uuid,estimate_id uuid references public.estimates,status text not null,work_order_number text unique not null,subtotal numeric(12,2),tax_total numeric(12,2),total_amount numeric(12,2),foreign key(company_id,service_module_key) references public.ywi_company_service_modules);
+create table public.work_order_lines(id uuid primary key,work_order_id uuid references public.work_orders not null,line_order integer not null,line_type text not null,description text not null,quantity numeric(12,2) not null,unit_price numeric(12,2) not null,line_total numeric(12,2) not null,unique(work_order_id,line_order));
+create table public.ywi_new_work_gate_receipts_421(company_id uuid,service_module_key text,target_table text,target_id uuid,actor_user_id uuid,unique(target_table,target_id));
+${guards}
+create trigger ywi_421_guard_estimate before insert or update on public.estimates for each row execute function public.ywi_421_before_new_work();
+create trigger ywi_421_guard_work_order before insert or update on public.work_orders for each row execute function public.ywi_421_before_new_work();
+create trigger ywi_421_audit_estimate after insert on public.estimates for each row execute function public.ywi_421_receipt_new_work();
+create trigger ywi_421_audit_work_order after insert on public.work_orders for each row execute function public.ywi_421_receipt_new_work();
+insert into public.clients values('30000000-0000-4000-8000-000000000001',true);
+insert into public.client_sites values('40000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001',true);
+insert into public.ywi_company_client_links_422 values('03bcf48e-a4f5-4427-9aba-b0f91f39b16b','30000000-0000-4000-8000-000000000001');
+insert into public.ywi_company_site_links_422 values('03bcf48e-a4f5-4427-9aba-b0f91f39b16b','30000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001');
+insert into public.ywi_company_service_modules select '03bcf48e-a4f5-4427-9aba-b0f91f39b16b',k,false from unnest(array['landscape','construction','water_parks','snow_removal','snow_plowing','septic','arboriculture']) k;
+create temp table pilot_source as select value as job from jsonb_array_elements('${literal}'::jsonb);
+-- Transactional, replay-safe draft import only. Historical fixture statuses are never
+-- copied into canonical status. No dispatch, accounting, real billing or user provisioning.
+create function pg_temp.import_pilot() returns integer language plpgsql as $$
+declare j jsonb;l jsonb; n integer; inserted integer:=0; c uuid:='03bcf48e-a4f5-4427-9aba-b0f91f39b16b';cl uuid:='30000000-0000-4000-8000-000000000001';site uuid:='40000000-0000-4000-8000-000000000001';e uuid;w uuid;lid uuid;amt numeric;
+begin
+ if current_database()<>'yw617_ci' or (select count(*) from pilot_source)<>8 then raise exception 'Wrong pilot scope';end if;
+ for j in select job from pilot_source order by job->>'ref' loop
+  perform public.ywi_421_assert_company_new_work(c,j->>'service',cl,site);
+  if j->>'ref' !~ '^RL-DEMO-WO-000[1-8]$' or j->>'quote' !~ '^RL-DEMO-QUO-[0-9]{4}$' or jsonb_array_length(j->'lines')<>3 then raise exception 'Invalid fixture';end if;
+  select sum((value->>'total')::numeric) into amt from jsonb_array_elements(j->'lines');
+  if amt<>(j->>'subtotal')::numeric or amt+(j->>'tax')::numeric<>(j->>'total')::numeric then raise exception 'Unbalanced fixture';end if;
+  e:=md5('estimate:'||(j->>'quote'))::uuid; w:=md5('work:'||(j->>'ref'))::uuid;
+  if not exists(select 1 from public.estimates where id=e) then
+   insert into public.estimates values(e,c,j->>'service',cl,site,'draft',j->>'quote');
+  end if;
+  if not exists(select 1 from public.estimates where id=e and company_id=c and service_module_key=j->>'service' and client_id=cl and client_site_id=site and status='draft' and estimate_number=j->>'quote') then raise exception 'Estimate conflict';end if;
+  if not exists(select 1 from public.work_orders where id=w) then
+   insert into public.work_orders values(w,c,j->>'service',cl,site,e,'draft',j->>'ref',(j->>'subtotal')::numeric,(j->>'tax')::numeric,(j->>'total')::numeric); inserted:=inserted+1;
+  end if;
+  if not exists(select 1 from public.work_orders where id=w and company_id=c and service_module_key=j->>'service' and client_id=cl and client_site_id=site and estimate_id=e and status='draft' and work_order_number=j->>'ref' and subtotal=(j->>'subtotal')::numeric and tax_total=(j->>'tax')::numeric and total_amount=(j->>'total')::numeric) then raise exception 'Work order conflict';end if;
+  n:=0;
+  for l in select value from jsonb_array_elements(j->'lines') loop
+   n:=n+1; lid:=md5('line:'||(l->>'ref'))::uuid;
+   if (l->>'quantity')::numeric*(l->>'price')::numeric<>(l->>'total')::numeric then raise exception 'Line amount mismatch';end if;
+   if not exists(select 1 from public.work_order_lines where id=lid) then
+    insert into public.work_order_lines values(lid,w,n,l->>'type',l->>'ref',(l->>'quantity')::numeric,(l->>'price')::numeric,(l->>'total')::numeric);
+   end if;
+   if not exists(select 1 from public.work_order_lines where id=lid and work_order_id=w and line_order=n and line_type=l->>'type' and description=l->>'ref' and quantity=(l->>'quantity')::numeric and unit_price=(l->>'price')::numeric and line_total=(l->>'total')::numeric) then raise exception 'Line conflict';end if;
+  end loop;
+  if (select count(*) from public.work_order_lines where work_order_id=w)<>n then raise exception 'Unexpected extra lines';end if;
+ end loop;
+ return inserted;
+end$$;
+do $$declare c uuid:='03bcf48e-a4f5-4427-9aba-b0f91f39b16b'; a uuid:='10000000-0000-4000-8000-000000000001';begin
+ perform set_config('test.uid',a::text,true);
+ begin perform pg_temp.import_pilot();raise exception 'Missing Jobs guard bypassed';exception when raise_exception then if sqlerrm not like '421 Jobs create permission denied%' then raise;end if;end;
+ insert into public.app_profile_module_permissions values(a,'jobs','create');
+ begin perform pg_temp.import_pilot();raise exception 'Disabled service bypassed';exception when raise_exception then if sqlerrm not like '421 company service disabled%' then raise;end if;end;
+ -- ONLY the disposable fixture tenant, no billable services.
+ update public.ywi_company_service_modules set enabled=true where company_id=c;
+ delete from public.ywi_company_site_links_422;
+ begin perform pg_temp.import_pilot();raise exception 'Missing site link bypassed';exception when raise_exception then if sqlerrm not like '422 customer/property not linked%' then raise;end if;end;
+ insert into public.ywi_company_site_links_422 values(c,'30000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001');
+ -- A failure late in the batch must roll back earlier inserts.
+ update pilot_source set job=jsonb_set(job,'{subtotal}','"0"') where job->>'ref'='RL-DEMO-WO-0008';
+ begin perform pg_temp.import_pilot();raise exception 'Unbalanced batch accepted';exception when raise_exception then if sqlerrm<>'Unbalanced fixture' then raise;end if;end;
+ if (select count(*) from public.work_orders)<>0 or (select count(*) from public.estimates)<>0 or (select count(*) from public.work_order_lines)<>0 or (select count(*) from public.ywi_new_work_gate_receipts_421)<>0 then raise exception 'Atomic rollback failed';end if;
+ update pilot_source set job=jsonb_set(job,'{subtotal}','"310.88"') where job->>'ref'='RL-DEMO-WO-0008';
+ if pg_temp.import_pilot()<>8 then raise exception 'Pilot insert failed';end if;
+ if pg_temp.import_pilot()<>0 then raise exception 'Replay duplicated work';end if;
+ if (select count(*) from public.estimates)<>8 or (select count(*) from public.work_orders where status='draft')<>8 or (select count(*) from public.work_order_lines)<>24 or (select count(*) from public.ywi_new_work_gate_receipts_421)<>16 or (select sum(total_amount) from public.work_orders)<>4207.56 or (select sum(line_total) from public.work_order_lines)<>3723.52 then raise exception 'Pilot readback mismatch';end if;
+ perform set_config('test.uid','10000000-0000-4000-8000-000000000002',true);
+ insert into public.app_profile_module_permissions values('10000000-0000-4000-8000-000000000002','jobs','create');
+ begin perform pg_temp.import_pilot();raise exception 'Foreign owner replay accepted';exception when raise_exception then if sqlerrm not like '421 company service disabled or owner mismatch%' then raise;end if;end;
+end$$;
+select count(*) as isolated_jobs,sum(total_amount) as isolated_total from public.work_orders;
+rollback;
+`;
+execFileSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:sql,stdio:['pipe','inherit','inherit']});
+console.log('Isolated original-guard draft pilot: 8 jobs, 24 lines, 8 quotes, 16 guard receipts; rollback and replay checked. Not a production import.');
