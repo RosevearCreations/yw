@@ -4,7 +4,7 @@
  * Neither surface grants roles, impersonates a tenant or changes business data.
  */
 (()=>{'use strict';
-  const state={generation:0,userId:'',checking:false,sysopVerified:false,companyRows:[],platformRows:[],
+  const state={generation:0,userId:'',checking:false,sysopVerified:false,companyRows:[],platformRows:[],platformReady:false,platformCheckedAt:null,
     companyStatus:'Sign in to view companies you own.',sysopStatus:'Verified Sysop enrollment required.'};
   const byId=id=>document.getElementById(id);
   const auth=()=>window.YWI_AUTH?.getState?.()||{};
@@ -13,7 +13,7 @@
   const button=(label,route)=>{const b=element('button',label);b.type='button';b.className='secondary';
     b.addEventListener('click',()=>window.YWIRouter?.showSection?.(route));return b;};
   const current=(generation,userId)=>generation===state.generation&&auth().isAuthenticated===true&&auth().user?.id===userId;
-  const clear=()=>{state.sysopVerified=false;state.companyRows=[];state.platformRows=[];
+  const clear=()=>{state.sysopVerified=false;state.companyRows=[];state.platformRows=[];state.platformReady=false;state.platformCheckedAt=null;
     state.companyStatus='Sign in to view companies you own.';state.sysopStatus='Verified Sysop enrollment required.';};
 
   function setNav(){
@@ -59,6 +59,15 @@
       host.appendChild(element('p','Ree and Jack use their individual verified sign-ins. A confirmed email, Admin label or company ownership does not by itself activate Sysop membership. Enrollment must be separately approved in the curated platform administrator registry.'));
       return;
     }
+    const controls=element('div');controls.className='yw550-workspace-actions';
+    const reload=element('button','Refresh platform overview');reload.type='button';reload.className='secondary';reload.disabled=state.checking;
+    reload.addEventListener('click',()=>{if(!state.checking&&window.YWIDualWorkspace.isSysopVerified()&&location.hash==='#sysop')refresh();});
+    controls.append(reload);host.appendChild(controls);
+    if(!state.platformReady){
+      host.appendChild(element('p','Platform statistics: UNKNOWN — source unavailable or not yet verified. No zero counts are inferred.'));
+      return;
+    }
+    host.appendChild(element('p','Verified directory read: '+state.platformCheckedAt+' · registration and service counts only; not live uptime, subscription or support-case acceptance.'));
     const companies=state.platformRows;
     const registered=companies.reduce((n,c)=>n+Number(c.registered_services),0);
     const enabled=companies.reduce((n,c)=>n+Number(c.enabled_services),0);
@@ -68,9 +77,6 @@
     }
     host.appendChild(metrics);
     host.appendChild(element('p','Platform statistics only. This workspace cannot open another company’s customer records, crew jobs, invoices or property details. Contract statistics require separately verified company-scoped aggregation; none are inferred from service counts.'));
-    const controls=element('div');controls.className='yw550-workspace-actions';
-    controls.append(button('Refresh platform overview','sysop'));
-    host.appendChild(controls);
     if(!companies.length){host.appendChild(element('p','No registered companies returned.'));return;}
     const table=element('table');table.className='yw550-company-stats';
     const caption=element('caption','Company registration and service-module statistics — read only');table.appendChild(caption);
@@ -115,19 +121,20 @@
       if(state.sysopVerified){
         const summary=await sb.rpc('ywi_platform_company_directory_489');
         if(!current(generation,id))return;
-        if(summary.error||!Array.isArray(summary.data)||summary.data.length>1000||summary.data.some(c=>
-          !c.company_id||!c.company_name||!Number.isSafeInteger(Number(c.enabled_services))||
+        if(summary.error||!Array.isArray(summary.data)||summary.data.length>1000||new Set(summary.data.map(c=>c?.company_id)).size!==summary.data.length||summary.data.some(c=>
+          !c?.company_id||!c.company_name||c.enabled_services==null||c.registered_services==null||!Number.isSafeInteger(Number(c.enabled_services))||
           !Number.isSafeInteger(Number(c.registered_services))||Number(c.enabled_services)<0||
           Number(c.registered_services)<Number(c.enabled_services))) {
-          state.platformRows=[];state.sysopStatus='Platform statistics unavailable; no company data displayed.';
+          state.platformRows=[];state.platformReady=false;state.platformCheckedAt=null;state.sysopStatus='Platform statistics unavailable; no company data displayed.';
         }else{
           // Never retain owner email or business data even though the legacy RPC supplies it.
           state.platformRows=summary.data.map(c=>({company_name:String(c.company_name),
             enabled_services:Number(c.enabled_services),registered_services:Number(c.registered_services)}));
+          state.platformReady=true;state.platformCheckedAt=new Date().toISOString();
         }
       }
     }catch(err){if(!current(generation,id))return;
-      state.sysopVerified=false;state.companyRows=[];state.platformRows=[];
+      state.sysopVerified=false;state.companyRows=[];state.platformRows=[];state.platformReady=false;state.platformCheckedAt=null;
       state.companyStatus='ACCESS WITHHELD: '+(err?.message||'Verification failed.');
       state.sysopStatus='ACCESS WITHHELD: verification incomplete.';
     }finally{if(current(generation,id)){state.checking=false;setNav();renderCompany();renderSysop();
