@@ -19,10 +19,12 @@ async function mount(page,{authenticated=true,sysop=false,foreign=false,delay=0}
     const state={isAuthenticated:authenticated,role:'employee',user:authenticated?{id:userId,user_metadata:{role:'admin'}}:null};
     window.__session=state;
     window.YWI_AUTH={getState:()=>state};
-    window.__queries=[];
+    window.__queries=[];window.__directoryMode='ok';
     window._sb={auth:{getUser:async()=>({data:{user:state.user},error:null})},rpc:async(name)=>{
       window.__queries.push(name);
       if(name==='ywi_is_platform_administrator_489')return {data:sysop,error:null};
+      if(name==='ywi_platform_company_directory_489'&&window.__directoryMode==='error')return {data:null,error:{message:'unavailable'}};
+      if(name==='ywi_platform_company_directory_489'&&window.__directoryMode==='empty')return {data:[],error:null};
       if(name==='ywi_platform_company_directory_489')return {data:[{company_id:'cc',company_name:'Company <img src=x onerror=alert(1)>',owner_email:'private@example.com',enabled_services:3,registered_services:7}],error:null};
       throw Error('Unexpected RPC '+name);
     },from:(name)=>{
@@ -83,4 +85,19 @@ test('YW 550 removes prior privileged data when identity changes during an async
   await expect(page.locator('#workspace550SysopLink')).toBeHidden();
   await expect(page.locator('#workspace550Sysop')).not.toContainText('Company <img');
   expect(await page.evaluate(()=>window.YWIDualWorkspace.snapshot().sysopVerified)).toBe(false);
+});
+
+test('YW626 failed directory refresh withholds old values and distinguishes verified empty result',async({page})=>{
+ await mount(page,{sysop:true});
+ await page.evaluate(()=>window.YWIRouter.showSection('sysop'));
+ await expect(page.locator('#workspace550Sysop')).toContainText('Verified directory read');
+ await page.evaluate(()=>window.__directoryMode='error');
+ await page.getByRole('button',{name:'Refresh platform overview'}).click();
+ await expect(page.locator('#workspace550Sysop')).toContainText('UNKNOWN');
+ await expect(page.locator('#workspace550Sysop')).not.toContainText('Registered landscaping companies');
+ await expect(page.locator('#workspace550Sysop')).not.toContainText('Company <img');
+ await page.evaluate(()=>window.__directoryMode='empty');
+ await page.getByRole('button',{name:'Refresh platform overview'}).click();
+ await expect(page.locator('#workspace550Sysop')).toContainText('No registered companies returned.');
+ await expect(page.locator('#workspace550Sysop')).not.toContainText('UNKNOWN');
 });
