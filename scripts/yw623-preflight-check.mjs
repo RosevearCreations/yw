@@ -7,16 +7,18 @@ const sql=`
 begin;
 alter table public.ywi_companies add column name text;
 update public.ywi_companies set name='Rosevear Landscaping' where id='03bcf48e-a4f5-4427-9aba-b0f91f39b16b';
-create table public.clients(id uuid primary key);
-create table public.client_sites(id uuid primary key,client_id uuid not null references public.clients);
+create table public.clients(id uuid primary key,is_active boolean not null default true);
+create table public.client_sites(id uuid primary key,client_id uuid not null references public.clients,is_active boolean not null default true);
 create table public.client_site_zones(id uuid primary key,client_site_id uuid not null references public.client_sites);
 create table public.ywi_company_client_links_422(company_id uuid,client_id uuid,primary key(company_id,client_id));
+create table public.ywi_company_site_links_422(company_id uuid,client_id uuid,client_site_id uuid,primary key(company_id,client_id,client_site_id));
 create table public.work_orders(company_id uuid,work_order_number text);
 create table public.ywi_company_service_modules(company_id uuid,enabled boolean);
-insert into public.clients values('30000000-0000-4000-8000-000000000001');
-insert into public.client_sites values('40000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001');
+insert into public.clients(id) values('30000000-0000-4000-8000-000000000001');
+insert into public.client_sites(id,client_id) values('40000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001');
 insert into public.client_site_zones values('40000000-0000-4000-8000-000000000002','40000000-0000-4000-8000-000000000001');
 insert into public.ywi_company_client_links_422 values('03bcf48e-a4f5-4427-9aba-b0f91f39b16b','30000000-0000-4000-8000-000000000001');
+insert into public.ywi_company_site_links_422 values('03bcf48e-a4f5-4427-9aba-b0f91f39b16b','30000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001');
 with fixtures(logical_table,fixture_id,payload) as (values
  ('customer_test_profiles','RL-C001','{"existing_customer_uuid":"30000000-0000-4000-8000-000000000001"}'::jsonb),
  ('property_references','RL-P001','{"existing_property_uuid":"40000000-0000-4000-8000-000000000001","existing_customer_uuid":"30000000-0000-4000-8000-000000000001","customer_ref":"RL-C001"}'::jsonb),
@@ -25,7 +27,7 @@ with fixtures(logical_table,fixture_id,payload) as (values
  ('bookings','B1','{"quotation_ref":"Q1","customer_ref":"RL-C001","property_ref":"RL-P001","zone_ref":"RL-P001:driveway","service_key":"landscape","crew_ref":"C1"}'::jsonb),
  ('crews','C1','{"service_key":"landscape"}'::jsonb),
  ('work_orders','W1','{"quotation_ref":"Q1","booking_ref":"B1","crew_ref":"C1","customer_ref":"RL-C001","property_ref":"RL-P001","zone_ref":"RL-P001:driveway","service_key":"landscape","status":"scheduled_fixture","currency":"CAD","subtotal_cad":"100","tax_cad":"13","total_cad":"113","field_release_authorized":false}'::jsonb),
- ('work_order_lines','L1','{"work_order_ref":"W1","line_total_cad":"100"}'::jsonb)
+ ('work_order_lines','L1','{"work_order_ref":"W1","line_total_cad":"100","quantity":"2","unit_price_cad":"50"}'::jsonb)
 ) insert into yw617_demo_private.source_rows(company_id,dataset_id,logical_table,fixture_id,payload)
  select '03bcf48e-a4f5-4427-9aba-b0f91f39b16b','RL-OPS-2026-V1',logical_table,fixture_id,payload||jsonb_build_object('fixture_id',fixture_id,'company_id','03bcf48e-a4f5-4427-9aba-b0f91f39b16b','dataset_id','RL-OPS-2026-V1','synthetic',true) from fixtures;
 create temporary view binding_result as ${source};
@@ -34,6 +36,19 @@ do $$begin
  update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{line_total_cad}','"bad"') where fixture_id='L1';
  if not exists(select 1 from binding_result where mapped_jobs=0 and amount_errors=1) then raise exception 'Malformed amount accepted';end if;
  update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{line_total_cad}','"100"') where fixture_id='L1';
+ update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{unit_price_cad}','"49"') where fixture_id='L1';
+ if not exists(select 1 from binding_result where mapped_jobs=0 and amount_errors=1) then raise exception 'Inconsistent unit price accepted';end if;
+ update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{unit_price_cad}','"50"') where fixture_id='L1';
+ update public.clients set is_active=false;
+ if not exists(select 1 from binding_result where mapped_jobs=0 and binding_errors=1) then raise exception 'Inactive customer accepted';end if;
+ update public.clients set is_active=true;
+ update public.client_sites set is_active=false;
+ if not exists(select 1 from binding_result where mapped_jobs=0 and binding_errors=1) then raise exception 'Inactive property accepted';end if;
+ update public.client_sites set is_active=true;
+ delete from public.ywi_company_site_links_422;
+ if not exists(select 1 from binding_result where mapped_jobs=0 and binding_errors=1) then raise exception 'Unlinked property accepted';end if;
+ insert into public.ywi_company_site_links_422 values('03bcf48e-a4f5-4427-9aba-b0f91f39b16b','30000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001');
+ if not exists(select 1 from binding_result where mapped_jobs=1) then raise exception 'Valid restored binding rejected';end if;
  update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{crew_ref}','"other"') where fixture_id='B1';
  if not exists(select 1 from binding_result where mapped_jobs=0 and dependency_errors=1) then raise exception 'Wrong crew accepted';end if;
  update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{crew_ref}','"C1"') where fixture_id='B1';
