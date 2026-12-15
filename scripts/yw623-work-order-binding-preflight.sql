@@ -15,7 +15,13 @@ with company as (
 ), lines as (
  select payload->>'work_order_ref' as ref,count(*) as n,
  sum(case when payload->>'line_total_cad' ~ '^[0-9]{1,9}(\.[0-9]{1,2})?$' then (payload->>'line_total_cad')::numeric end) as subtotal,
- count(*) filter(where coalesce(payload->>'line_total_cad','') !~ '^[0-9]{1,9}(\.[0-9]{1,2})?$') as invalid
+ count(*) filter(where not (case
+  when payload->>'quantity' ~ '^[0-9]{1,9}(\.[0-9]{1,4})?$'
+   and payload->>'unit_price_cad' ~ '^[0-9]{1,9}(\.[0-9]{1,2})?$'
+   and payload->>'line_total_cad' ~ '^[0-9]{1,9}(\.[0-9]{1,2})?$'
+  then (payload->>'quantity')::numeric>0
+   and round((payload->>'quantity')::numeric*(payload->>'unit_price_cad')::numeric,2)=(payload->>'line_total_cad')::numeric
+  else false end)) as invalid
  from src where logical_table='work_order_lines' group by 1
 ), resolved as (
  select w.fixture_id as work_ref,w.payload->>'property_ref' as property_ref,
@@ -24,6 +30,7 @@ with company as (
   w.payload->>'quotation_ref' as quotation_ref,w.payload->>'booking_ref' as booking_ref,w.payload->>'crew_ref' as crew_ref,
   coalesce(l.n,0) as line_count,
   (cl.id is not null and cs.id is not null and z.id is not null and link.client_id is not null
+   and cl.is_active is true and cs.is_active is true and site_link.client_site_id is not null
    and cp.payload->>'existing_customer_uuid'=cl.id::text
    and pr.payload->>'existing_property_uuid'=cs.id::text
    and pr.payload->>'existing_customer_uuid'=cl.id::text
@@ -49,6 +56,7 @@ with company as (
  left join public.clients cl on cl.id=dc.canonical_id
  left join public.ywi_company_client_links_422 link on link.client_id=cl.id and link.company_id=w.company_id
  left join public.client_sites cs on cs.id=dp.canonical_id and cs.client_id=cl.id
+ left join public.ywi_company_site_links_422 site_link on site_link.company_id=w.company_id and site_link.client_id=cl.id and site_link.client_site_id=cs.id
  left join public.client_site_zones z on z.id=dz.canonical_id and z.client_site_id=cs.id
  left join src cp on cp.logical_table='customer_test_profiles' and cp.fixture_id=w.payload->>'customer_ref'
  left join src pr on pr.logical_table='property_references' and pr.fixture_id=w.payload->>'property_ref'
