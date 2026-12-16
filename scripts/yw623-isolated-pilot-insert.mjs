@@ -107,6 +107,39 @@ do $$declare c uuid:='03bcf48e-a4f5-4427-9aba-b0f91f39b16b'; a uuid:='10000000-0
  begin perform pg_temp.import_pilot();raise exception 'Foreign owner replay accepted';exception when raise_exception then if sqlerrm not like '421 company service disabled or owner mismatch%' then raise;end if;end;
 end$$;
 select count(*) as isolated_jobs,sum(total_amount) as isolated_total from public.work_orders;
+-- Actual RPC boundary: original attached-estimate failure, corrected path, and rollback.
+alter table public.work_orders add column work_type text,add column internal_notes text,add column created_by_profile_id uuid;
+alter table public.estimates add column estimate_type text,add column quote_title text,add column created_by_profile_id uuid;
+${get('sql/company_new_work_entitlement_421.sql','ywi_rpc_create_scoped_estimate_421')}
+${get('sql/company_new_work_entitlement_421.sql','ywi_rpc_create_scoped_work_order_421')}
+${get('sql/company_customer_property_continuity_422.sql','ywi_rpc_attach_draft_customer_422')}
+do $$declare c uuid:='03bcf48e-a4f5-4427-9aba-b0f91f39b16b';e uuid;begin
+ perform set_config('test.uid','10000000-0000-4000-8000-000000000001',true);
+ e:=public.ywi_rpc_create_scoped_estimate_421(c,'landscape','RPC continuity pilot');
+ perform public.ywi_rpc_attach_draft_customer_422(c,'estimate',e,'30000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001');
+ perform set_config('test.estimate',e::text,true);
+ begin perform public.ywi_rpc_create_scoped_work_order_421(c,'landscape','Original failure',e);raise exception 'Original defect not reproduced';exception when raise_exception then if sqlerrm not like '422 work order/source estimate% mismatch' then raise;end if;end;
+end$$;
+${read('sql/yw623_scoped_estimate_work_order_STAGING_ONLY.sql')}
+do $$declare c uuid:='03bcf48e-a4f5-4427-9aba-b0f91f39b16b';e uuid:=current_setting('test.estimate')::uuid;w uuid;u uuid;begin
+ if has_function_privilege('anon','public.ywi_rpc_create_scoped_work_order_421(uuid,text,text,uuid)','EXECUTE') or not has_function_privilege('authenticated','public.ywi_rpc_create_scoped_work_order_421(uuid,text,text,uuid)','EXECUTE') then raise exception 'Incorrect RPC grants';end if;
+ w:=public.ywi_rpc_create_scoped_work_order_421(c,'landscape','Linked job',e);
+ if not exists(select 1 from public.work_orders where id=w and company_id=c and estimate_id=e and client_id='30000000-0000-4000-8000-000000000001' and client_site_id='40000000-0000-4000-8000-000000000001' and status='draft') then raise exception 'Linked job readback failed';end if;
+ u:=public.ywi_rpc_create_scoped_work_order_421(c,'landscape','Standalone draft',null);
+ if not exists(select 1 from public.work_orders where id=u and estimate_id is null and client_id is null and client_site_id is null) then raise exception 'Standalone compatibility lost';end if;
+ begin perform public.ywi_rpc_create_scoped_work_order_421(c,'snow_removal','Wrong service',e);raise exception 'Wrong service allowed';exception when raise_exception then if sqlerrm<>'421 linked work requires a verified source estimate and property' then raise;end if;end;
+ begin perform public.ywi_rpc_create_scoped_work_order_421(c,'landscape','Unknown estimate','99999999-9999-4999-8999-999999999999');raise exception 'Missing estimate allowed';exception when raise_exception then if sqlerrm<>'421 linked work requires a verified source estimate and property' then raise;end if;end;
+ update public.client_sites set is_active=false;
+ begin perform public.ywi_rpc_create_scoped_work_order_421(c,'landscape','Inactive site',e);raise exception 'Inactive property allowed';exception when raise_exception then if sqlerrm not like '422 customer/property not linked%' then raise;end if;end;
+ update public.client_sites set is_active=true;
+ perform set_config('test.uid','10000000-0000-4000-8000-000000000002',true);
+ begin perform public.ywi_rpc_create_scoped_work_order_421(c,'landscape','Foreign caller',e);raise exception 'Foreign caller allowed';exception when raise_exception then if sqlerrm not like '421 company service disabled or owner mismatch%' then raise;end if;end;
+ perform set_config('test.uid','10000000-0000-4000-8000-000000000001',true);
+end$$;
+${read('sql/yw623_scoped_estimate_work_order_rollback_STAGING_ONLY.sql')}
+do $$begin
+ begin perform public.ywi_rpc_create_scoped_work_order_421('03bcf48e-a4f5-4427-9aba-b0f91f39b16b','landscape','Original rollback',current_setting('test.estimate')::uuid);raise exception 'Rollback not restored';exception when raise_exception then if sqlerrm not like '422 work order/source estimate% mismatch' then raise;end if;end;
+end$$;
 rollback;
 `;
 execFileSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:sql,stdio:['pipe','inherit','inherit']});
