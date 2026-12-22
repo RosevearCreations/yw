@@ -40,6 +40,232 @@ create table public.estimates(id uuid primary key,company_id uuid not null,servi
 create table public.work_orders(id uuid primary key,company_id uuid not null,service_module_key text not null,client_id uuid,client_site_id uuid,estimate_id uuid references public.estimates,status text not null,work_order_number text unique not null,subtotal numeric(12,2),tax_total numeric(12,2),total_amount numeric(12,2),foreign key(company_id,service_module_key) references public.ywi_company_service_modules);
 create table public.work_order_lines(id uuid primary key,work_order_id uuid references public.work_orders not null,line_order integer not null,line_type text not null,description text not null,quantity numeric(12,2) not null,unit_price numeric(12,2) not null,line_total numeric(12,2) not null,unique(work_order_id,line_order));
 create table public.ywi_new_work_gate_receipts_421(company_id uuid,service_module_key text,target_table text,target_id uuid,actor_user_id uuid,unique(target_table,target_id));
+-- YW631 #927. Calculation functions from the YW public catalog, 2026-12-22.
+-- Only columns used by the original triggers are added to the disposable schema.
+alter table public.work_orders add column actual_material_cost_total numeric,
+ add column total_cost numeric, add column line_count integer, add column margin_amount numeric,
+ add column margin_percent numeric, add column received_cost_total numeric,
+ add column rollup_updated_at timestamptz, add column updated_at timestamptz;
+alter table public.work_order_lines add column unit_cost numeric default 0,
+ add column actual_material_cost numeric default 0, add column updated_at timestamptz,
+ add column material_id uuid, add column equipment_master_id uuid, add column unit_id uuid;
+create table public.materials_catalog(id uuid primary key,unit_id uuid,default_unit_cost numeric,default_bill_rate numeric);
+create table public.equipment_master(id uuid primary key,cost_rate_hourly numeric,bill_rate_hourly numeric);
+create table public.material_receipts(id uuid primary key,work_order_id uuid references public.work_orders);
+create table public.material_receipt_lines(receipt_id uuid references public.material_receipts,
+ work_order_line_id uuid references public.work_order_lines,line_total numeric);
+CREATE OR REPLACE FUNCTION public.ywi_next_line_order(parent_table regclass, parent_column text, parent_id uuid, current_id uuid DEFAULT NULL::uuid)
+ RETURNS integer
+ LANGUAGE plpgsql
+AS $function$
+declare
+  v_sql text;
+  v_next integer;
+begin
+  if parent_id is null then
+    return 10;
+  end if;
+
+  v_sql := format(
+    'select coalesce(max(line_order), 0) + 10 from %s where %I = $1 and ($2 is null or id <> $2)',
+    parent_table,
+    parent_column
+  );
+
+  execute v_sql into v_next using parent_id, current_id;
+  return coalesce(v_next, 10);
+end;
+$function$;
+CREATE OR REPLACE FUNCTION public.ywi_normalize_money(value numeric)
+ RETURNS numeric
+ LANGUAGE sql
+ IMMUTABLE
+AS $function$
+  select round(coalesce(value, 0)::numeric, 2)
+$function$;
+CREATE OR REPLACE FUNCTION public.ywi_round_money(v numeric)
+ RETURNS numeric
+ LANGUAGE sql
+ IMMUTABLE
+AS $function$
+  select round(coalesce(v, 0)::numeric, 2)
+$function$;
+CREATE OR REPLACE FUNCTION public.ywi_safe_percent(part numeric, whole numeric)
+ RETURNS numeric
+ LANGUAGE sql
+ IMMUTABLE
+AS $function$
+  select case
+    when coalesce(whole, 0) = 0 then 0
+    else round((coalesce(part, 0) / nullif(whole, 0)) * 100, 2)
+  end
+$function$;
+CREATE OR REPLACE FUNCTION public.ywi_after_work_order_line_recalc()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+begin
+  if tg_op in ('INSERT', 'UPDATE') then
+    perform public.ywi_recalc_work_order_totals(new.work_order_id);
+  end if;
+  if tg_op in ('UPDATE', 'DELETE') then
+    perform public.ywi_recalc_work_order_totals(old.work_order_id);
+  end if;
+  return null;
+end;
+$function$;
+CREATE OR REPLACE FUNCTION public.ywi_after_work_order_line_write()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+declare
+  v_new_work_order_id uuid := case when tg_op <> 'DELETE' then new.work_order_id else null end;
+  v_old_work_order_id uuid := case when tg_op <> 'INSERT' then old.work_order_id else null end;
+begin
+  perform public.ywi_rollup_work_order(coalesce(v_new_work_order_id, v_old_work_order_id));
+  if tg_op = 'UPDATE' and v_new_work_order_id is distinct from v_old_work_order_id then
+    perform public.ywi_rollup_work_order(v_old_work_order_id);
+  end if;
+  return coalesce(new, old);
+end
+$function$;
+CREATE OR REPLACE FUNCTION public.ywi_before_work_order_line()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+begin
+  if new.line_order is null or new.line_order <= 0 then
+    new.line_order := public.ywi_next_line_order('public.work_order_lines'::regclass, 'work_order_id', new.work_order_id, new.id);
+  end if;
+  new.quantity := coalesce(new.quantity, 1);
+  new.unit_cost := public.ywi_normalize_money(new.unit_cost);
+  new.unit_price := public.ywi_normalize_money(new.unit_price);
+  new.line_total := public.ywi_normalize_money(coalesce(new.quantity, 0) * coalesce(new.unit_price, 0));
+  new.updated_at := now();
+  return new;
+end;
+$function$;
+CREATE OR REPLACE FUNCTION public.ywi_before_work_order_line_write()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+declare
+  v_material record;
+  v_equipment record;
+begin
+  if new.material_id is not null then
+    select unit_id, default_unit_cost, default_bill_rate
+      into v_material
+      from public.materials_catalog
+     where id = new.material_id;
+    if new.unit_id is null then new.unit_id := v_material.unit_id; end if;
+    if coalesce(new.unit_cost, 0) = 0 then new.unit_cost := coalesce(v_material.default_unit_cost, 0); end if;
+    if coalesce(new.unit_price, 0) = 0 then new.unit_price := coalesce(v_material.default_bill_rate, 0); end if;
+  end if;
+
+  if new.equipment_master_id is not null then
+    select cost_rate_hourly, bill_rate_hourly
+      into v_equipment
+      from public.equipment_master
+     where id = new.equipment_master_id;
+    if coalesce(new.unit_cost, 0) = 0 then new.unit_cost := coalesce(v_equipment.cost_rate_hourly, 0); end if;
+    if coalesce(new.unit_price, 0) = 0 then new.unit_price := coalesce(v_equipment.bill_rate_hourly, 0); end if;
+  end if;
+
+  if coalesce(new.line_order, 0) <= 0 then
+    select coalesce(max(line_order), 0) + 10 into new.line_order from public.work_order_lines where work_order_id = new.work_order_id and id <> coalesce(new.id, '00000000-0000-0000-0000-000000000000'::uuid);
+  end if;
+
+  new.quantity := coalesce(new.quantity, 0);
+  new.unit_cost := public.ywi_round_money(new.unit_cost);
+  new.unit_price := public.ywi_round_money(new.unit_price);
+  new.line_total := public.ywi_round_money(new.quantity * new.unit_price);
+  new.updated_at := now();
+  return new;
+end
+$function$;
+CREATE OR REPLACE FUNCTION public.ywi_recalc_work_order_totals(p_work_order_id uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+AS $function$
+declare
+  v_subtotal numeric := 0;
+  v_tax numeric := 0;
+  v_actual_material_cost numeric := 0;
+begin
+  if p_work_order_id is null then
+    return;
+  end if;
+
+  select coalesce(sum(line_total), 0), coalesce(sum(actual_material_cost), 0)
+    into v_subtotal, v_actual_material_cost
+  from public.work_order_lines
+  where work_order_id = p_work_order_id;
+
+  select coalesce(tax_total, 0)
+    into v_tax
+  from public.work_orders
+  where id = p_work_order_id;
+
+  update public.work_orders
+  set subtotal = public.ywi_normalize_money(v_subtotal),
+      total_amount = public.ywi_normalize_money(v_subtotal + v_tax),
+      actual_material_cost_total = public.ywi_normalize_money(v_actual_material_cost),
+      updated_at = now()
+  where id = p_work_order_id;
+end;
+$function$;
+CREATE OR REPLACE FUNCTION public.ywi_rollup_work_order(p_work_order_id uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+AS $function$
+declare
+  v_subtotal numeric := 0;
+  v_cost numeric := 0;
+  v_tax numeric := 0;
+  v_count integer := 0;
+  v_received numeric := 0;
+begin
+  if p_work_order_id is null then return; end if;
+
+  select coalesce(sum(line_total), 0),
+         coalesce(sum(quantity * unit_cost), 0),
+         count(*)::integer
+    into v_subtotal, v_cost, v_count
+    from public.work_order_lines
+   where work_order_id = p_work_order_id;
+
+  select coalesce(sum(
+           case
+             when mrl.work_order_line_id is not null and wol.work_order_id = p_work_order_id then mrl.line_total
+             when mrl.work_order_line_id is null and mr.work_order_id = p_work_order_id then mrl.line_total
+             else 0
+           end
+         ), 0)
+    into v_received
+    from public.material_receipt_lines mrl
+    left join public.work_order_lines wol on wol.id = mrl.work_order_line_id
+    left join public.material_receipts mr on mr.id = mrl.receipt_id;
+
+  select coalesce(tax_total, 0) into v_tax from public.work_orders where id = p_work_order_id;
+
+  update public.work_orders
+     set subtotal = public.ywi_round_money(v_subtotal),
+         total_cost = public.ywi_round_money(v_cost),
+         total_amount = public.ywi_round_money(v_subtotal + v_tax),
+         line_count = v_count,
+         margin_amount = public.ywi_round_money(v_subtotal - v_cost),
+         margin_percent = public.ywi_safe_percent(v_subtotal - v_cost, v_subtotal),
+         received_cost_total = public.ywi_round_money(v_received),
+         rollup_updated_at = now(),
+         updated_at = now()
+   where id = p_work_order_id;
+end
+$function$;
+create trigger trg_ywi_before_work_order_line before insert or update on public.work_order_lines for each row execute function public.ywi_before_work_order_line();
+create trigger trg_ywi_before_work_order_line_write before insert or update on public.work_order_lines for each row execute function public.ywi_before_work_order_line_write();
+create trigger trg_ywi_after_work_order_line_recalc after insert or delete or update on public.work_order_lines for each row execute function public.ywi_after_work_order_line_recalc();
+create trigger trg_ywi_after_work_order_line_write after insert or delete or update on public.work_order_lines for each row execute function public.ywi_after_work_order_line_write();
 ${guards}
 create trigger ywi_421_guard_estimate before insert or update on public.estimates for each row execute function public.ywi_421_before_new_work();
 create trigger ywi_421_guard_work_order before insert or update on public.work_orders for each row execute function public.ywi_421_before_new_work();
@@ -107,6 +333,34 @@ do $$declare c uuid:='03bcf48e-a4f5-4427-9aba-b0f91f39b16b'; a uuid:='10000000-0
  begin perform pg_temp.import_pilot();raise exception 'Foreign owner replay accepted';exception when raise_exception then if sqlerrm not like '421 company service disabled or owner mismatch%' then raise;end if;end;
 end$$;
 select count(*) as isolated_jobs,sum(total_amount) as isolated_total from public.work_orders;
+-- Independent synthetic cost and receipt controls. Undo edits before replay.
+savepoint cost_probe;
+do $$
+declare w uuid:=md5('work:RL-DEMO-WO-0001')::uuid; r uuid:=gen_random_uuid();
+begin
+ if (select count(*) from public.work_orders where line_count=3 and total_cost=0
+     and margin_amount=subtotal and margin_percent=100 and received_cost_total=0
+     and actual_material_cost_total=0 and rollup_updated_at is not null)<>8
+ then raise exception 'Initial pilot rollup failed';end if;
+ insert into public.material_receipts values(r,w);
+ insert into public.material_receipt_lines values(r,null,7.25),
+ (r,(select id from public.work_order_lines where work_order_id=w and line_order=3),12.75);
+ update public.work_order_lines set unit_cost=20, actual_material_cost=12.75,
+  line_total=999 where work_order_id=w and line_order=3;
+ if not exists(select from public.work_orders where id=w and subtotal=620 and tax_total=80.60
+    and total_amount=700.60 and total_cost=40 and margin_amount=580 and margin_percent=93.55
+    and received_cost_total=20 and actual_material_cost_total=12.75 and line_count=3)
+ then raise exception 'Cost or receipt mismatch';end if;
+ delete from public.work_order_lines where work_order_id=w and line_order=2;
+ if not exists(select from public.work_orders where id=w and line_count=2 and subtotal=485
+    and total_amount=565.60 and margin_amount=445 and received_cost_total=20)
+ then raise exception 'Delete failed to recompute draft';end if;
+end$$;
+rollback to cost_probe;
+do $$begin
+ if pg_temp.import_pilot()<>0 or exists(select from public.work_orders where received_cost_total is distinct from 0)
+ then raise exception 'Post-rollback replay mismatch';end if;
+end$$;
 -- Actual RPC boundary: original attached-estimate failure, corrected path, and rollback.
 alter table public.work_orders add column work_type text,add column internal_notes text,add column created_by_profile_id uuid;
 alter table public.estimates add column estimate_type text,add column quote_title text,add column created_by_profile_id uuid;
