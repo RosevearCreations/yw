@@ -334,6 +334,7 @@ do $$declare c uuid:='03bcf48e-a4f5-4427-9aba-b0f91f39b16b'; a uuid:='10000000-0
 end$$;
 select count(*) as isolated_jobs,sum(total_amount) as isolated_total from public.work_orders;
 -- Independent synthetic cost and receipt controls. Undo edits before replay.
+select set_config('test.uid','10000000-0000-4000-8000-000000000001',true);
 savepoint cost_probe;
 do $$
 declare w uuid:=md5('work:RL-DEMO-WO-0001')::uuid; r uuid:=gen_random_uuid();
