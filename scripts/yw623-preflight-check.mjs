@@ -36,6 +36,18 @@ do $$begin
  update yw617_demo_private.source_rows set payload=payload-'synthetic' where fixture_id='Q1';
  if not exists(select 1 from binding_result where mapped_jobs=0 and dependency_errors=1) then raise exception 'Missing synthetic source accepted';end if;
  update yw617_demo_private.source_rows set payload=payload||'{"synthetic":true}' where fixture_id='Q1';
+ update yw617_demo_private.source_rows set payload=payload||'{"posting_authorized":true}' where fixture_id='W1';
+ if not exists(select 1 from binding_result where unsafe_source_rows=1 and mapped_jobs=0) then raise exception 'Posting-enabled job accepted';end if;
+ update yw617_demo_private.source_rows set payload=payload-'posting_authorized' where fixture_id='W1';
+ update yw617_demo_private.source_rows set payload=payload||'{"external_actions_authorized":"false"}' where fixture_id='B1';
+ if not exists(select 1 from binding_result where dependency_errors=1 and mapped_jobs=0) then raise exception 'Malformed booking authority accepted';end if;
+ update yw617_demo_private.source_rows set payload=payload-'external_actions_authorized' where fixture_id='B1';
+ update yw617_demo_private.source_rows set payload=payload||'{"currency":"USD"}' where fixture_id='L1';
+ if not exists(select 1 from binding_result where amount_errors=1 and mapped_jobs=0) then raise exception 'Foreign currency accepted';end if;
+ update yw617_demo_private.source_rows set payload=payload||'{"currency":"CAD","financial_posting_authorized":null}' where fixture_id='L1';
+ if not exists(select 1 from binding_result where amount_errors=1 and mapped_jobs=0) then raise exception 'Null posting flag accepted';end if;
+ update yw617_demo_private.source_rows set payload=payload||'{"financial_posting_authorized":false}' where fixture_id='L1';
+ if not exists(select 1 from binding_result where mapped_jobs=1) then raise exception 'Valid CAD line rejected';end if;
  update yw617_demo_private.source_rows set payload=payload||'{"company_id":"foreign"}' where fixture_id='L1';
  if not exists(select 1 from binding_result where mapped_jobs=0 and amount_errors=1) then raise exception 'Foreign line accepted';end if;
  update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{company_id}',to_jsonb(company_id)) where fixture_id='L1';

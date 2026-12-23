@@ -10,6 +10,9 @@ with company as (
  (s.payload->>'company_id'=s.company_id::text and s.payload->>'fixture_id'=s.fixture_id
   and s.payload->>'dataset_id'=s.dataset_id and s.payload->'synthetic'='true'::jsonb
   and (not (s.payload ? 'field_release_authorized') or s.payload->'field_release_authorized'='false'::jsonb)
+  and (not (s.payload ? 'financial_posting_authorized') or s.payload->'financial_posting_authorized'='false'::jsonb)
+  and (not (s.payload ? 'posting_authorized') or s.payload->'posting_authorized'='false'::jsonb)
+  and (not (s.payload ? 'external_actions_authorized') or s.payload->'external_actions_authorized'='false'::jsonb)
  ) is true as provenance_ok from yw617_demo_private.source_rows s join company c on c.id=s.company_id
  where s.dataset_id='RL-OPS-2026-V1'
 ), refs as (
@@ -20,7 +23,8 @@ with company as (
  select payload->>'work_order_ref' as ref,count(*) as n,
  sum(case when payload->>'line_total_cad' ~ '^[0-9]{1,9}(\.[0-9]{1,2})?$' then (payload->>'line_total_cad')::numeric end) as subtotal,
  count(*) filter(where not (case
-  when provenance_ok and payload->>'quantity' ~ '^[0-9]{1,9}(\.[0-9]{1,4})?$'
+  when provenance_ok and (not (payload ? 'currency') or payload->'currency'='"CAD"'::jsonb)
+   and payload->>'quantity' ~ '^[0-9]{1,9}(\.[0-9]{1,4})?$'
    and payload->>'unit_price_cad' ~ '^[0-9]{1,9}(\.[0-9]{1,2})?$'
    and payload->>'line_total_cad' ~ '^[0-9]{1,9}(\.[0-9]{1,2})?$'
   then (payload->>'quantity')::numeric>0
@@ -49,7 +53,7 @@ with company as (
    then l.subtotal=(w.payload->>'subtotal_cad')::numeric
     and (w.payload->>'subtotal_cad')::numeric+(w.payload->>'tax_cad')::numeric=(w.payload->>'total_cad')::numeric
    else false end) as amount_ok,
-  (w.payload->'synthetic'='true'::jsonb and w.payload->'field_release_authorized'='false'::jsonb
+  (w.provenance_ok and w.payload->'synthetic'='true'::jsonb and w.payload->'field_release_authorized'='false'::jsonb
    and w.payload->>'company_id'=w.company_id::text and w.payload->>'fixture_id'=w.fixture_id
    and w.payload->>'dataset_id'=w.dataset_id and w.payload->>'currency'='CAD'
    and w.payload->>'status' in ('scheduled_fixture','completed_fixture')) as simulation_ok,
