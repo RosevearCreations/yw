@@ -23,16 +23,40 @@ with fixtures(logical_table,fixture_id,payload) as (values
  ('customer_test_profiles','RL-C001','{"existing_customer_uuid":"30000000-0000-4000-8000-000000000001"}'::jsonb),
  ('property_references','RL-P001','{"existing_property_uuid":"40000000-0000-4000-8000-000000000001","existing_customer_uuid":"30000000-0000-4000-8000-000000000001","customer_ref":"RL-C001"}'::jsonb),
  ('zone_references','RL-P001:driveway','{"property_ref":"RL-P001"}'::jsonb),
- ('quotations','Q1','{"customer_ref":"RL-C001","property_ref":"RL-P001","service_key":"landscape"}'::jsonb),
- ('bookings','B1','{"quotation_ref":"Q1","customer_ref":"RL-C001","property_ref":"RL-P001","zone_ref":"RL-P001:driveway","service_key":"landscape","crew_ref":"C1"}'::jsonb),
+ ('quotations','Q1','{"status":"accepted","booking_ref":"B1","external_notice_allowed":false,"currency":"CAD","tax_rate_fixture":"0.13","subtotal_cad":"65","tax_cad":"8.45","total_cad":"73.45","customer_ref":"RL-C001","property_ref":"RL-P001","service_key":"landscape"}'::jsonb),
+ ('bookings','B1','{"scheduled_start":"2026-12-01T09:00Z","scheduled_end":"2026-12-01T11:00Z","external_notice_allowed":false,"status":"confirmed","quotation_ref":"Q1","customer_ref":"RL-C001","property_ref":"RL-P001","zone_ref":"RL-P001:driveway","service_key":"landscape","crew_ref":"C1"}'::jsonb),
  ('crews','C1','{"service_key":"landscape"}'::jsonb),
- ('work_orders','W1','{"quotation_ref":"Q1","booking_ref":"B1","crew_ref":"C1","customer_ref":"RL-C001","property_ref":"RL-P001","zone_ref":"RL-P001:driveway","service_key":"landscape","status":"scheduled_fixture","currency":"CAD","subtotal_cad":"100","tax_cad":"13","total_cad":"113","field_release_authorized":false}'::jsonb),
+ ('work_orders','W1','{"scheduled_start":"2026-12-01T09:00Z","scheduled_end":"2026-12-01T11:00Z","approved_extra_cad":"35","quotation_ref":"Q1","booking_ref":"B1","crew_ref":"C1","customer_ref":"RL-C001","property_ref":"RL-P001","zone_ref":"RL-P001:driveway","service_key":"landscape","status":"scheduled_fixture","currency":"CAD","subtotal_cad":"100","tax_cad":"13","total_cad":"113","field_release_authorized":false}'::jsonb),
  ('work_order_lines','L1','{"work_order_ref":"W1","line_total_cad":"100","quantity":"2","unit_price_cad":"50"}'::jsonb)
 ) insert into yw617_demo_private.source_rows(company_id,dataset_id,logical_table,fixture_id,payload)
  select '03bcf48e-a4f5-4427-9aba-b0f91f39b16b','RL-OPS-2026-V1',logical_table,fixture_id,payload||jsonb_build_object('fixture_id',fixture_id,'company_id','03bcf48e-a4f5-4427-9aba-b0f91f39b16b','dataset_id','RL-OPS-2026-V1','synthetic',true) from fixtures;
 create temporary view binding_result as ${source};
 do $$begin
  if not exists(select 1 from binding_result where source_jobs=1 and mapped_jobs=1 and mapped_line_count=1 and pilot_mapped_jobs=1 and jsonb_array_length(pilot_plan)=1 and mapping_state='MAPPING_INCOMPLETE' and not import_executed and not field_release_authorized and not financial_posting_authorized) then raise exception 'Valid binding or incomplete dataset guard failed';end if;
+ update yw617_demo_private.source_rows set payload=payload||'{"approved_extra_cad":"34"}' where fixture_id='W1';
+ if not exists(select 1 from binding_result where mapped_jobs=0 and quote_errors=1) then raise exception 'Invalid approved_extra_cad accepted';end if;
+ update yw617_demo_private.source_rows set payload=payload||'{"approved_extra_cad":"35"}' where fixture_id='W1';
+ update yw617_demo_private.source_rows set payload=payload||'{"tax_cad":"8.46"}' where fixture_id='Q1';
+ if not exists(select 1 from binding_result where mapped_jobs=0 and quote_errors=1) then raise exception 'Invalid tax_cad accepted';end if;
+ update yw617_demo_private.source_rows set payload=payload||'{"tax_cad":"8.45"}' where fixture_id='Q1';
+ update yw617_demo_private.source_rows set payload=payload||'{"total_cad":"73.44"}' where fixture_id='Q1';
+ if not exists(select 1 from binding_result where mapped_jobs=0 and quote_errors=1) then raise exception 'Invalid total_cad accepted';end if;
+ update yw617_demo_private.source_rows set payload=payload||'{"total_cad":"73.45"}' where fixture_id='Q1';
+ update yw617_demo_private.source_rows set payload=payload||'{"subtotal_cad":"bad"}' where fixture_id='Q1';
+ if not exists(select 1 from binding_result where mapped_jobs=0 and quote_errors=1) then raise exception 'Invalid subtotal_cad accepted';end if;
+ update yw617_demo_private.source_rows set payload=payload||'{"subtotal_cad":"65"}' where fixture_id='Q1';
+ update yw617_demo_private.source_rows set payload=payload||'{"booking_ref":"other"}' where fixture_id='Q1';
+ if not exists(select 1 from binding_result where mapped_jobs=0 and dependency_errors=1) then raise exception 'Invalid booking_ref accepted';end if;
+ update yw617_demo_private.source_rows set payload=payload||'{"booking_ref":"B1"}' where fixture_id='Q1';
+ update yw617_demo_private.source_rows set payload=payload||'{"status":"rejected"}' where fixture_id='Q1';
+ if not exists(select 1 from binding_result where mapped_jobs=0 and dependency_errors=1) then raise exception 'Invalid status accepted';end if;
+ update yw617_demo_private.source_rows set payload=payload||'{"status":"accepted"}' where fixture_id='Q1';
+ update yw617_demo_private.source_rows set payload=payload||'{"scheduled_end":"changed"}' where fixture_id='B1';
+ if not exists(select 1 from binding_result where mapped_jobs=0 and dependency_errors=1) then raise exception 'Invalid scheduled_end accepted';end if;
+ update yw617_demo_private.source_rows set payload=payload||'{"scheduled_end":"2026-12-01T11:00Z"}' where fixture_id='B1';
+ update yw617_demo_private.source_rows set payload=payload||'{"external_notice_allowed":true}' where fixture_id='B1';
+ if not exists(select 1 from binding_result where mapped_jobs=0 and dependency_errors=1) then raise exception 'Invalid external_notice_allowed accepted';end if;
+ update yw617_demo_private.source_rows set payload=payload||'{"external_notice_allowed":false}' where fixture_id='B1';
  update yw617_demo_private.source_rows set payload=payload-'synthetic' where fixture_id='Q1';
  if not exists(select 1 from binding_result where mapped_jobs=0 and dependency_errors=1) then raise exception 'Missing synthetic source accepted';end if;
  update yw617_demo_private.source_rows set payload=payload||'{"synthetic":true}' where fixture_id='Q1';
