@@ -277,18 +277,33 @@ insert into public.ywi_company_client_links_422 values('03bcf48e-a4f5-4427-9aba-
 insert into public.ywi_company_site_links_422 values('03bcf48e-a4f5-4427-9aba-b0f91f39b16b','30000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001');
 insert into public.ywi_company_service_modules select '03bcf48e-a4f5-4427-9aba-b0f91f39b16b',k,false from unnest(array['landscape','construction','water_parks','snow_removal','snow_plowing','septic','arboriculture']) k;
 create temp table pilot_source as select value as job from jsonb_array_elements('${literal}'::jsonb);
+-- Bind execution and replay to the reviewed, minimized RL-P001 snapshot.
+-- This is a CI fixture, never a substitute for live owner approval.
+create temp table pilot_review as select job->>'ref' as ref,job from pilot_source;
+alter table pilot_review add primary key(ref);
 -- Transactional, replay-safe draft import only. Historical fixture statuses are never
 -- copied into canonical status. No dispatch, accounting, real billing or user provisioning.
 create function pg_temp.import_pilot() returns integer language plpgsql as $$
 declare j jsonb;l jsonb; n integer; inserted integer:=0; c uuid:='03bcf48e-a4f5-4427-9aba-b0f91f39b16b';cl uuid:='30000000-0000-4000-8000-000000000001';site uuid:='40000000-0000-4000-8000-000000000001';e uuid;w uuid;lid uuid;amt numeric;
 begin
  if current_database()<>'yw617_ci' or (select count(*) from pilot_source)<>8 then raise exception 'Wrong pilot scope';end if;
+ if (select count(distinct job->>'ref') from pilot_source)<>8
+    or (select count(distinct job->>'booking') from pilot_source)<>8
+    or (select count(distinct job->>'quote') from pilot_source)<>8 then raise exception 'Duplicate or missing pilot identity';end if;
  for j in select job from pilot_source order by job->>'ref' loop
   perform public.ywi_421_assert_company_new_work(c,j->>'service',cl,site);
   if j->>'ref' !~ '^RL-DEMO-WO-000[1-8]$' or j->>'quote' !~ '^RL-DEMO-QUO-[0-9]{4}$' or jsonb_array_length(j->'lines')<>3 then raise exception 'Invalid fixture';end if;
   select sum((value->>'total')::numeric) into amt from jsonb_array_elements(j->'lines');
   if amt<>(j->>'subtotal')::numeric or amt+(j->>'tax')::numeric<>(j->>'total')::numeric then raise exception 'Unbalanced fixture';end if;
+  if not exists(select from pilot_review r where r.ref=j->>'ref' and r.job=j)
+   then raise exception 'Pilot snapshot changed';end if;
   e:=md5('estimate:'||(j->>'quote'))::uuid; w:=md5('work:'||(j->>'ref'))::uuid;
+  if exists(select from public.estimates where id=e) <> exists(select from public.work_orders where id=w)
+   then raise exception 'Partial pilot pair';end if;
+  if exists(select from public.work_orders where id=w) and
+    ((select count(*) from public.work_order_lines where work_order_id=w)<>3 or
+     (select count(*) from public.ywi_new_work_gate_receipts_421 where company_id=c and service_module_key=j->>'service'
+       and actor_user_id=auth.uid() and ((target_table='estimates' and target_id=e) or (target_table='work_orders' and target_id=w)))<>2) then raise exception 'Incomplete pilot history';end if;
   if not exists(select 1 from public.estimates where id=e) then
    insert into public.estimates values(e,c,j->>'service',cl,site,'draft',j->>'quote');
   end if;
@@ -325,7 +340,35 @@ do $$declare c uuid:='03bcf48e-a4f5-4427-9aba-b0f91f39b16b'; a uuid:='10000000-0
  begin perform pg_temp.import_pilot();raise exception 'Unbalanced batch accepted';exception when raise_exception then if sqlerrm<>'Unbalanced fixture' then raise;end if;end;
  if (select count(*) from public.work_orders)<>0 or (select count(*) from public.estimates)<>0 or (select count(*) from public.work_order_lines)<>0 or (select count(*) from public.ywi_new_work_gate_receipts_421)<>0 then raise exception 'Atomic rollback failed';end if;
  update pilot_source set job=jsonb_set(job,'{subtotal}','"310.88"') where job->>'ref'='RL-DEMO-WO-0008';
+end$;
+savepoint before_drafts;
+do $begin
+ update pilot_source set job=(select job from pilot_review where ref='RL-DEMO-WO-0001') where job->>'ref'='RL-DEMO-WO-0008';
+ begin perform pg_temp.import_pilot();raise exception 'Duplicate accepted';exception when raise_exception then if sqlerrm<>'Duplicate or missing pilot identity' then raise;end if;end;
+ truncate pilot_source;
+ insert into pilot_source select job from pilot_review;
+ update pilot_source set job=job||'{"booking":"RL-DEMO-BKG-9999"}' where job->>'ref'='RL-DEMO-WO-0008';
+ begin perform pg_temp.import_pilot();raise exception 'Stale booking accepted';exception when raise_exception then if sqlerrm<>'Pilot snapshot changed' then raise;end if;end;
+ if exists(select from public.work_orders) or exists(select from public.ywi_new_work_gate_receipts_421)
+  then raise exception 'Stale pilot leaked rows';end if;
+ update pilot_source set job=r.job from pilot_review r where pilot_source.job->>'ref'=r.ref;
  if pg_temp.import_pilot()<>8 then raise exception 'Pilot insert failed';end if;
+ if pg_temp.import_pilot()<>0 then raise exception 'Draft replay failed';end if;
+ begin
+  delete from public.work_order_lines where work_order_id=md5('work:RL-DEMO-WO-0008')::uuid;
+  delete from public.work_orders where id=md5('work:RL-DEMO-WO-0008')::uuid;
+  perform pg_temp.import_pilot();raise exception 'Partial pair accepted';
+ exception when raise_exception then if sqlerrm<>'Partial pilot pair' then raise;end if;end;
+ delete from public.ywi_new_work_gate_receipts_421 where target_id=md5('work:RL-DEMO-WO-0008')::uuid;
+ begin perform pg_temp.import_pilot();raise exception 'Missing receipt accepted';exception when raise_exception then if sqlerrm<>'Incomplete pilot history' then raise;end if;end;
+end$;
+rollback to before_drafts;
+do $begin
+ if exists(select from public.estimates) or exists(select from public.work_orders)
+  or exists(select from public.work_order_lines) or exists(select from public.ywi_new_work_gate_receipts_421)
+  or (select count(*) from pilot_source)<>8 or (select count(*) from public.ywi_company_site_links_422)<>1
+  then raise exception 'Draft rollback did not restore baseline';end if;
+ if pg_temp.import_pilot()<>8 then raise exception 'Reimport after rollback failed';end if;
  if pg_temp.import_pilot()<>0 then raise exception 'Replay duplicated work';end if;
  if (select count(*) from public.estimates)<>8 or (select count(*) from public.work_orders where status='draft')<>8 or (select count(*) from public.work_order_lines)<>24 or (select count(*) from public.ywi_new_work_gate_receipts_421)<>16 or (select sum(total_amount) from public.work_orders)<>4207.56 or (select sum(line_total) from public.work_order_lines)<>3723.52 then raise exception 'Pilot readback mismatch';end if;
  perform set_config('test.uid','10000000-0000-4000-8000-000000000002',true);
