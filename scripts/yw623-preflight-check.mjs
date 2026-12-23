@@ -33,6 +33,15 @@ with fixtures(logical_table,fixture_id,payload) as (values
 create temporary view binding_result as ${source};
 do $$begin
  if not exists(select 1 from binding_result where source_jobs=1 and mapped_jobs=1 and mapped_line_count=1 and pilot_mapped_jobs=1 and jsonb_array_length(pilot_plan)=1 and mapping_state='MAPPING_INCOMPLETE' and not import_executed and not field_release_authorized and not financial_posting_authorized) then raise exception 'Valid binding or incomplete dataset guard failed';end if;
+ update yw617_demo_private.source_rows set payload=payload-'synthetic' where fixture_id='Q1';
+ if not exists(select 1 from binding_result where mapped_jobs=0 and dependency_errors=1) then raise exception 'Missing synthetic source accepted';end if;
+ update yw617_demo_private.source_rows set payload=payload||'{"synthetic":true}' where fixture_id='Q1';
+ update yw617_demo_private.source_rows set payload=payload||'{"company_id":"foreign"}' where fixture_id='L1';
+ if not exists(select 1 from binding_result where mapped_jobs=0 and amount_errors=1) then raise exception 'Foreign line accepted';end if;
+ update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{company_id}',to_jsonb(company_id)) where fixture_id='L1';
+ update yw617_demo_private.source_rows set payload=payload||'{"field_release_authorized":true}' where fixture_id='B1';
+ if not exists(select 1 from binding_result where mapped_jobs=0 and dependency_errors=1) then raise exception 'Released booking accepted';end if;
+ update yw617_demo_private.source_rows set payload=payload-'field_release_authorized' where fixture_id='B1';
  update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{line_total_cad}','"bad"') where fixture_id='L1';
  if not exists(select 1 from binding_result where mapped_jobs=0 and amount_errors=1) then raise exception 'Malformed amount accepted';end if;
  update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{line_total_cad}','"100"') where fixture_id='L1';

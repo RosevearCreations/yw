@@ -6,7 +6,11 @@ with company as (
  select id from public.ywi_companies
  where id='03bcf48e-a4f5-4427-9aba-b0f91f39b16b'::uuid and name='Rosevear Landscaping'
 ), src as (
- select s.* from yw617_demo_private.source_rows s join company c on c.id=s.company_id
+ select s.*,
+ (s.payload->>'company_id'=s.company_id::text and s.payload->>'fixture_id'=s.fixture_id
+  and s.payload->>'dataset_id'=s.dataset_id and s.payload->'synthetic'='true'::jsonb
+  and (not (s.payload ? 'field_release_authorized') or s.payload->'field_release_authorized'='false'::jsonb)
+ ) is true as provenance_ok from yw617_demo_private.source_rows s join company c on c.id=s.company_id
  where s.dataset_id='RL-OPS-2026-V1'
 ), refs as (
  select d.kind,d.external_id,case when count(*)=1 then min(d.canonical_id::text)::uuid end as canonical_id
@@ -16,7 +20,7 @@ with company as (
  select payload->>'work_order_ref' as ref,count(*) as n,
  sum(case when payload->>'line_total_cad' ~ '^[0-9]{1,9}(\.[0-9]{1,2})?$' then (payload->>'line_total_cad')::numeric end) as subtotal,
  count(*) filter(where not (case
-  when payload->>'quantity' ~ '^[0-9]{1,9}(\.[0-9]{1,4})?$'
+  when provenance_ok and payload->>'quantity' ~ '^[0-9]{1,9}(\.[0-9]{1,4})?$'
    and payload->>'unit_price_cad' ~ '^[0-9]{1,9}(\.[0-9]{1,2})?$'
    and payload->>'line_total_cad' ~ '^[0-9]{1,9}(\.[0-9]{1,2})?$'
   then (payload->>'quantity')::numeric>0
@@ -36,7 +40,8 @@ with company as (
    and pr.payload->>'existing_customer_uuid'=cl.id::text
    and pr.payload->>'customer_ref'=w.payload->>'customer_ref'
    and zr.payload->>'property_ref'=w.payload->>'property_ref') as binding_ok,
-  (q.fixture_id is not null and b.fixture_id is not null and cr.fixture_id is not null) as dependencies_ok,
+  (cp.provenance_ok and pr.provenance_ok and zr.provenance_ok and q.provenance_ok and b.provenance_ok and cr.provenance_ok
+   and q.fixture_id is not null and b.fixture_id is not null and cr.fixture_id is not null) as dependencies_ok,
   (l.n>0 and l.invalid=0 and case
    when w.payload->>'subtotal_cad' ~ '^[0-9]{1,9}(\.[0-9]{1,2})?$'
     and w.payload->>'tax_cad' ~ '^[0-9]{1,9}(\.[0-9]{1,2})?$'
@@ -91,7 +96,9 @@ select totals.*,
  (select count(*) from company) as company_count,
  (select count(*) from public.ywi_company_service_modules m join company c on c.id=m.company_id where m.enabled) as enabled_services,
  (select count(*) from public.work_orders w join company c on c.id=w.company_id) as canonical_jobs,
- case when source_jobs=300 and unique_jobs=300 and mapped_jobs=300 and mapped_line_count=933 and pilot_mapped_jobs>0
+ case when source_jobs=300 and unique_jobs=300 and mapped_jobs=300 and mapped_line_count=933 and pilot_mapped_jobs=8
+  and (select count(*) from src where logical_table='work_order_lines')=933
+  and (select sum(line_count) from checked where property_ref='RL-P001')=24
  then 'MAPPING_READY_FOR_ISOLATED_PILOT' else 'MAPPING_INCOMPLETE' end as mapping_state,
  false as import_executed,false as field_release_authorized,false as financial_posting_authorized,
  coalesce((select jsonb_agg(jsonb_build_object('work_ref',work_ref,'client_id',client_id,'site_id',site_id,'zone_id',zone_id,
