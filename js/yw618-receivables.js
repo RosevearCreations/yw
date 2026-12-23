@@ -15,21 +15,39 @@ function mount(host,{getClient,allowed,companyId}){
  async function request(g,name,args){const sb=getClient();if(!active(g)||!sb?.rpc||!sb?.auth?.getUser)throw Error('Rosevear Landscaping owner required');const u=await sb.auth.getUser();if(!active(g)||u.error||!u.data?.user?.id)throw Error('Session unavailable');const r=await sb.rpc(name,args);if(!active(g))throw Error('Workspace changed');const d=r.data;if(r.error||d?.company_id!==C||d.posting_authorized!==false||d.external_actions_authorized!==false)throw Error(r.error?.message||'Invalid private receipt');return d;}
  function run(fn){if(busy)return;const g=++epoch;busy=true;controls();Promise.resolve().then(()=>fn(g)).catch(e=>{if(active(g))status.textContent='HOLD · '+String(e.message||'Review unavailable');}).finally(()=>{if(g===epoch){busy=false;controls();}});}
  const amounts=(d,keys)=>keys.every(k=>Number.isSafeInteger(d[k])&&d[k]>=0);
+ const unique=(rows,key)=>rows.every(x=>typeof x?.[key]==='string'&&x[key].trim())&&new Set(rows.map(x=>x[key])).size===rows.length;
+ const sum=(rows,key)=>rows.reduce((total,x)=>total+x[key],0);
+ function verifyAllocation(rows,lines,total){
+  const caps=new Map(lines.map(x=>[x.line_ref,x.simulated_gross_cap_cents]));
+  if(!Array.isArray(rows)||!rows.length||rows.length>lines.length||!unique(rows,'line_ref')||
+     rows.some(x=>!caps.has(x.line_ref)||!amounts(x,['amount_cents'])||!x.amount_cents||x.amount_cents>caps.get(x.line_ref))||
+     sum(rows,'amount_cents')!==total)throw Error('Invalid allocation or line limit exceeded');
+ }
  refresh.addEventListener('click',()=>run(async g=>{out.replaceChildren();select.replaceChildren(new Option('Choose original invoice',''));const d=await request(g,'ywi_618_demo_receivables',{p_invoice:null});
  if(d.state!=='private_receivable_roster'||d.reminder_delivery_allowed!==false||d.discrepancies!==0||!Array.isArray(d.invoices)||d.invoices.length>500||d.invoice_count!==d.invoices.length||!amounts(d,['outstanding_cents','disputed_cents','undisputed_cents'])||d.outstanding_cents!==d.disputed_cents+d.undisputed_cents||d.invoices.some(x=>!/^RL-DEMO-INV-[0-9]{4}$/.test(x.invoice_ref)||!amounts(x,['balance_cents','disputed_cents'])||x.disputed_cents>x.balance_cents))throw Error('Receivable totals or roster do not reconcile');
+ if(!unique(d.invoices,'invoice_ref')||sum(d.invoices,'balance_cents')!==d.outstanding_cents||
+    sum(d.invoices,'disputed_cents')!==d.disputed_cents)throw Error('Invoice rows do not reconcile');
  out.append(el('p','Outstanding: '+money(d.outstanding_cents)+' · Disputed: '+money(d.disputed_cents)+' · Undisputed: '+money(d.undisputed_cents)));
  for(const x of [...d.invoices].sort((a,b)=>b.disputed_cents-a.disputed_cents||a.invoice_ref.localeCompare(b.invoice_ref)))select.append(new Option(x.invoice_ref+' · '+x.customer_ref+' · balance '+money(x.balance_cents)+(x.disputed_cents?' · DISPUTED':''),x.invoice_ref));
  status.textContent=d.invoice_count+' simulated invoices · all external reminders disabled.';}));
  select.addEventListener('change',()=>{out.replaceChildren();status.textContent='Review selected original invoice.';controls();});
  review.addEventListener('click',()=>run(async g=>{out.replaceChildren();const ref=select.value,d=await request(g,'ywi_618_demo_receivables',{p_invoice:ref});
  if(d.state!=='private_receivable_review'||d.invoice_ref!==ref||d.reminder_delivery_allowed!==false||!amounts(d,['outstanding_cents','disputed_cents','undisputed_cents'])||d.outstanding_cents!==d.disputed_cents+d.undisputed_cents||!Array.isArray(d.lines)||d.lines.length>100||!Array.isArray(d.disputes)||d.tax_allocation_method!=='simulated_proportional_invoice_tax'||d.dispute_reminder_suppressed!==(d.disputed_cents>0))throw Error('Invalid invoice review');
+ if(!unique(d.lines,'line_ref')||!unique(d.disputes,'dispute_ref')||
+    d.lines.some(x=>!amounts(x,['subtotal_cents','simulated_gross_cap_cents']))||
+    d.disputes.some(x=>!amounts(x,['disputed_cents']))||sum(d.disputes,'disputed_cents')!==d.disputed_cents)
+   throw Error('Invoice lines or disputes do not reconcile');
+ if(d.allocation!=null)verifyAllocation(d.allocation,d.lines,d.disputed_cents);
  out.append(el('h4',ref+' · '+d.customer_ref),el('p','Aging snapshot '+d.as_of+' · due '+d.due_on+' · '+d.aging_bucket),el('p','Outstanding: '+money(d.outstanding_cents)+' · Disputed: '+money(d.disputed_cents)+' · Undisputed payment preview: '+money(d.undisputed_cents)),el('p',d.dispute_reminder_suppressed?'Dispute reminder suppressed. No external delivery.':'No open source dispute. External delivery remains disabled.'));
  for(const x of d.disputes)out.append(el('p',x.dispute_ref+' · '+x.reason+' · '+money(x.disputed_cents)));
  const entries=[];for(const x of d.lines){if(!amounts(x,['subtotal_cents','simulated_gross_cap_cents']))throw Error('Invalid line capacity');const row=el('div'),label=el('label'),input=el('input');input.type='text';input.inputMode='decimal';input.value='0.00';input.setAttribute('aria-label','Allocation '+x.line_ref);label.append(el('span',x.line_ref+' · '+x.description+' · simulated gross cap '+money(x.simulated_gross_cap_cents)),input);row.append(label);out.append(row);entries.push({x,input});if(d.allocation){const a=d.allocation.find(a=>a.line_ref===x.line_ref);input.value=((a?.amount_cents||0)/100).toFixed(2);input.disabled=true;}}
  if(d.allocation){status.textContent='Existing immutable simulated allocation recorded. No real customer approval.';return;}
  if(d.disputed_cents===0){for(const e of entries)e.input.disabled=true;status.textContent='No open dispute to allocate.';return;}
  const label=el('label'),confirm=el('input'),save=el('button','Record simulated line allocation');confirm.type='checkbox';confirm.setAttribute('aria-label','Confirm simulated dispute allocation');label.append(confirm,el('span','Confirm simulation only; no real customer decision'));save.type='button';out.append(label,save);
- save.addEventListener('click',()=>run(async h=>{if(!confirm.checked)throw Error('Explicit simulated allocation required');const allocations=entries.map(({x,input})=>({line_ref:x.line_ref,amount_cents:cents(input.value.trim())})).filter(x=>x.amount_cents>0);if(allocations.reduce((s,x)=>s+x.amount_cents,0)!==d.disputed_cents)throw Error('Allocation must equal original disputed amount');const r=await request(h,'ywi_618_allocate_demo_dispute',{p_invoice:ref,p_allocations:allocations,p_confirm_simulation:true});if(r.state!=='simulated_dispute_allocation'||r.invoice_ref!==ref||!Array.isArray(r.allocations))throw Error('Invalid allocation receipt');for(const e of entries)e.input.disabled=true;confirm.disabled=save.disabled=true;status.textContent='Simulated line allocation recorded. No payment, credit or reminder delivered.';}));
+ save.addEventListener('click',()=>run(async h=>{if(!confirm.checked)throw Error('Explicit simulated allocation required');const allocations=entries.map(({x,input})=>({line_ref:x.line_ref,amount_cents:cents(input.value.trim())})).filter(x=>x.amount_cents>0);if(allocations.reduce((s,x)=>s+x.amount_cents,0)!==d.disputed_cents)throw Error('Allocation must equal original disputed amount');verifyAllocation(allocations,d.lines,d.disputed_cents);const r=await request(h,'ywi_618_allocate_demo_dispute',{p_invoice:ref,p_allocations:allocations,p_confirm_simulation:true});if(r.state!=='simulated_dispute_allocation'||r.invoice_ref!==ref||!Array.isArray(r.allocations))throw Error('Invalid allocation receipt');verifyAllocation(r.allocations,d.lines,d.disputed_cents);
+ const saved=new Map(r.allocations.map(x=>[x.line_ref,x.amount_cents]));
+ if(allocations.some(x=>saved.get(x.line_ref)!==x.amount_cents))throw Error('Allocation receipt differs from request. Refresh before retrying.');
+ for(const e of entries){e.input.value=((saved.get(e.x.line_ref)||0)/100).toFixed(2);e.input.disabled=true;}confirm.disabled=save.disabled=true;status.textContent='Simulated line allocation recorded. No payment, credit or reminder delivered.';}));
  status.textContent='Review original invoice lines; tax caps are simulated, not original line tax.';}));
  reset();return {reset};
 }
