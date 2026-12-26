@@ -45,7 +45,23 @@ with company as (
    and pr.payload->>'customer_ref'=w.payload->>'customer_ref'
    and zr.payload->>'property_ref'=w.payload->>'property_ref') as binding_ok,
   (cp.provenance_ok and pr.provenance_ok and zr.provenance_ok and q.provenance_ok and b.provenance_ok and cr.provenance_ok
+   and q.payload->>'booking_ref'=b.fixture_id and q.payload->>'status'='accepted'
+   and q.payload->'external_notice_allowed'='false'::jsonb and b.payload->'external_notice_allowed'='false'::jsonb
+   and b.payload->>'scheduled_start'=w.payload->>'scheduled_start'
+   and b.payload->>'scheduled_end'=w.payload->>'scheduled_end'
+   and b.payload->>'status'=case w.payload->>'status' when 'completed_fixture' then 'completed' when 'scheduled_fixture' then 'confirmed' end
    and q.fixture_id is not null and b.fixture_id is not null and cr.fixture_id is not null) as dependencies_ok,
+  (case when q.payload->>'currency'='CAD' and q.payload->>'tax_rate_fixture'='0.13'
+   and q.payload->>'subtotal_cad' ~ '^[0-9]{1,9}([.][0-9]{1,2})?$'
+   and q.payload->>'tax_cad' ~ '^[0-9]{1,9}([.][0-9]{1,2})?$'
+   and q.payload->>'total_cad' ~ '^[0-9]{1,9}([.][0-9]{1,2})?$'
+   and w.payload->>'approved_extra_cad' ~ '^[0-9]{1,9}([.][0-9]{1,2})?$'
+   and w.payload->>'tax_cad' ~ '^[0-9]{1,9}([.][0-9]{1,2})?$'
+  then (q.payload->>'subtotal_cad')::numeric+(w.payload->>'approved_extra_cad')::numeric=l.subtotal
+   and round((q.payload->>'subtotal_cad')::numeric*0.13,2)=(q.payload->>'tax_cad')::numeric
+   and (q.payload->>'subtotal_cad')::numeric+(q.payload->>'tax_cad')::numeric=(q.payload->>'total_cad')::numeric
+   and round(l.subtotal*0.13,2)=(w.payload->>'tax_cad')::numeric
+  else false end) as quote_ok,
   (l.n>0 and l.invalid=0 and case
    when w.payload->>'subtotal_cad' ~ '^[0-9]{1,9}(\.[0-9]{1,2})?$'
     and w.payload->>'tax_cad' ~ '^[0-9]{1,9}(\.[0-9]{1,2})?$'
@@ -82,13 +98,14 @@ with company as (
  left join lines l on l.ref=w.fixture_id
  where w.logical_table='work_orders'
 ), checked as (
- select *,binding_ok is true and dependencies_ok is true and amount_ok is true
+ select *,binding_ok is true and dependencies_ok is true and quote_ok is true and amount_ok is true
   and simulation_ok is true and not existing_number as mapping_ready from resolved
 ), totals as (
  select count(*) as source_jobs,count(distinct work_ref) as unique_jobs,
  count(*) filter(where mapping_ready) as mapped_jobs,
  count(*) filter(where binding_ok is not true) as binding_errors,
  count(*) filter(where dependencies_ok is not true) as dependency_errors,
+ count(*) filter(where quote_ok is not true) as quote_errors,
  count(*) filter(where amount_ok is not true) as amount_errors,
  count(*) filter(where simulation_ok is not true) as unsafe_source_rows,
  count(*) filter(where existing_number) as existing_number_conflicts,
