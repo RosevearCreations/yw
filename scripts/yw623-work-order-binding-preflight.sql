@@ -28,6 +28,7 @@ with company as (
    and payload->>'unit_price_cad' ~ '^[0-9]{1,9}(\.[0-9]{1,2})?$'
    and payload->>'line_total_cad' ~ '^[0-9]{1,9}(\.[0-9]{1,2})?$'
   then (payload->>'quantity')::numeric>0
+   and (payload->>'quantity')::numeric=round((payload->>'quantity')::numeric,2)
    and round((payload->>'quantity')::numeric*(payload->>'unit_price_cad')::numeric,2)=(payload->>'line_total_cad')::numeric
   else false end)) as invalid
  from src where logical_table='work_order_lines' group by 1
@@ -44,7 +45,10 @@ with company as (
    and pr.payload->>'existing_customer_uuid'=cl.id::text
    and pr.payload->>'customer_ref'=w.payload->>'customer_ref'
    and zr.payload->>'property_ref'=w.payload->>'property_ref') as binding_ok,
-  (cp.provenance_ok and pr.provenance_ok and zr.provenance_ok and q.provenance_ok and b.provenance_ok and cr.provenance_ok
+  -- RL-OPS-2026-V1 contains one job per accepted quote and booking.
+  (count(*) over (partition by w.payload->>'quotation_ref')=1
+   and count(*) over (partition by w.payload->>'booking_ref')=1
+   and cp.provenance_ok and pr.provenance_ok and zr.provenance_ok and q.provenance_ok and b.provenance_ok and cr.provenance_ok
    and q.payload->>'booking_ref'=b.fixture_id and q.payload->>'status'='accepted'
    and q.payload->'external_notice_allowed'='false'::jsonb and b.payload->'external_notice_allowed'='false'::jsonb
    and b.payload->>'scheduled_start'=w.payload->>'scheduled_start'
