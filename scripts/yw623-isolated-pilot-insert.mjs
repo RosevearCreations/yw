@@ -340,9 +340,9 @@ do $$declare c uuid:='03bcf48e-a4f5-4427-9aba-b0f91f39b16b'; a uuid:='10000000-0
  begin perform pg_temp.import_pilot();raise exception 'Unbalanced batch accepted';exception when raise_exception then if sqlerrm<>'Unbalanced fixture' then raise;end if;end;
  if (select count(*) from public.work_orders)<>0 or (select count(*) from public.estimates)<>0 or (select count(*) from public.work_order_lines)<>0 or (select count(*) from public.ywi_new_work_gate_receipts_421)<>0 then raise exception 'Atomic rollback failed';end if;
  update pilot_source set job=jsonb_set(job,'{subtotal}','"310.88"') where job->>'ref'='RL-DEMO-WO-0008';
-end$;
+end$$;
 savepoint before_drafts;
-do $begin
+do $$begin
  update pilot_source set job=(select job from pilot_review where ref='RL-DEMO-WO-0001') where job->>'ref'='RL-DEMO-WO-0008';
  begin perform pg_temp.import_pilot();raise exception 'Duplicate accepted';exception when raise_exception then if sqlerrm<>'Duplicate or missing pilot identity' then raise;end if;end;
  truncate pilot_source;
@@ -361,9 +361,9 @@ do $begin
  exception when raise_exception then if sqlerrm<>'Partial pilot pair' then raise;end if;end;
  delete from public.ywi_new_work_gate_receipts_421 where target_id=md5('work:RL-DEMO-WO-0008')::uuid;
  begin perform pg_temp.import_pilot();raise exception 'Missing receipt accepted';exception when raise_exception then if sqlerrm<>'Incomplete pilot history' then raise;end if;end;
-end$;
+end$$;
 rollback to before_drafts;
-do $begin
+do $$begin
  if exists(select from public.estimates) or exists(select from public.work_orders)
   or exists(select from public.work_order_lines) or exists(select from public.ywi_new_work_gate_receipts_421)
   or (select count(*) from pilot_source)<>8 or (select count(*) from public.ywi_company_site_links_422)<>1
