@@ -12,6 +12,7 @@ create table public.client_sites(id uuid primary key,client_id uuid not null ref
 create table public.client_site_zones(id uuid primary key,client_site_id uuid not null references public.client_sites);
 create table public.ywi_company_client_links_422(company_id uuid,client_id uuid,primary key(company_id,client_id));
 create table public.ywi_company_site_links_422(company_id uuid,client_id uuid,client_site_id uuid,primary key(company_id,client_id,client_site_id));
+create table public.estimates(company_id uuid,estimate_number text unique);
 create table public.work_orders(company_id uuid,work_order_number text);
 create table public.ywi_company_service_modules(company_id uuid,enabled boolean);
 insert into public.clients(id) values('30000000-0000-4000-8000-000000000001');
@@ -103,6 +104,13 @@ do $$begin
  update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{field_release_authorized}','true') where fixture_id='W1';
  if not exists(select 1 from binding_result where mapped_jobs=0 and unsafe_source_rows=1) then raise exception 'Field authorization accepted';end if;
  update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{field_release_authorized}','false') where fixture_id='W1';
+ -- Estimate numbers are globally unique. Never reuse a foreign tenant's estimate.
+ insert into public.estimates values('00000000-0000-4000-8000-000000000099','Q1');
+ if not exists(select 1 from binding_result where mapped_jobs=0 and estimate_number_conflicts=1 and jsonb_array_length(pilot_plan)=0) then raise exception 'Foreign estimate collision accepted';end if;
+ update public.estimates set company_id='03bcf48e-a4f5-4427-9aba-b0f91f39b16b' where estimate_number='Q1';
+ if not exists(select 1 from binding_result where mapped_jobs=0 and estimate_number_conflicts=1) then raise exception 'Existing local estimate accepted';end if;
+ delete from public.estimates where estimate_number='Q1';
+ if not exists(select 1 from binding_result where mapped_jobs=1 and estimate_number_conflicts=0) then raise exception 'Unblocked quote did not recover';end if;
  insert into public.work_orders values('03bcf48e-a4f5-4427-9aba-b0f91f39b16b','W1');
  if not exists(select 1 from binding_result where mapped_jobs=0 and existing_number_conflicts=1) then raise exception 'Duplicate canonical job accepted';end if;
 end$$;
