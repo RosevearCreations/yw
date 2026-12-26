@@ -5,12 +5,17 @@ const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 const groups=[['quote_lines','Original customer-visible quotation lines',['description','quantity','unit_price','discount_amount','line_total']],['work_order_lines','Original customer-visible work order lines',['description','quantity','unit_price','discount_amount','line_total','change_order_id']],['change_orders','Change order evidence',['change_order_number','status','customer_authorization_status','scope_application_status','invoice_evidence_status','actual_charge_delta']],['completion_reviews','Completion and signoff evidence',['review_status','closeout_evidence_complete','supervisor_signoff_complete','client_signoff_complete','all_sessions_signed_off','accounting_ready']],['invoice_candidates','Existing invoice candidates',['candidate_number','candidate_status','subtotal','tax_total','total_amount']],['invoices','Existing invoice headers',['invoice_number','invoice_status','invoice_date','subtotal','tax_total','total_amount','balance_due']]];
 function mount(host,{getClient,allowed,companyId}){
  const status=el('p'),orders=el('select'),refresh=el('button','Refresh financial work orders'),more=el('button','Load more financial work orders'),review=el('button','Review estimate-to-invoice continuity'),result=el('div');
+ const search=el('input'),count=el('span'),roster=new Map();
+ search.type='search';search.placeholder='Job number or status';search.autocomplete='off';
+ search.setAttribute('aria-label','Search loaded financial work orders');
+ count.setAttribute('aria-live','polite');
  orders.setAttribute('aria-label','Financial review work order');status.setAttribute('role','status');for(const b of [refresh,more,review])b.type='button';
- host.replaceChildren(el('h3','Estimate-to-invoice financial continuity'),el('p','Compare original visible quote and work-order lines, extras, closeout and existing invoice evidence. Two-factor owner session required. Differences are review indicators, not a final invoice calculation. No posting, payment or invoice generation.'),refresh,more,orders,review,status,result);
+ host.replaceChildren(el('h3','Estimate-to-invoice financial continuity'),el('p','Compare original visible quote and work-order lines, extras, closeout and existing invoice evidence. Two-factor owner session required. Differences are review indicators, not a final invoice calculation. No posting, payment or invoice generation.'),refresh,more,search,count,orders,review,status,result);
  let epoch=0,busy=false,actor=null,company=null,cursor=null;
- function reset(){epoch++;busy=false;actor=null;company=null;cursor=null;orders.replaceChildren(new Option('Choose linked job',''));more.hidden=true;refresh.disabled=more.disabled=false;review.disabled=true;result.replaceChildren();status.textContent='Refresh authorized jobs to begin.';}
+ function reset(){roster.clear();search.disabled=true;search.value=count.textContent="";epoch++;busy=false;actor=null;company=null;cursor=null;orders.replaceChildren(new Option('Choose linked job',''));more.hidden=true;refresh.disabled=more.disabled=false;review.disabled=true;result.replaceChildren();status.textContent='Refresh authorized jobs to begin.';}
  async function load(order,append=false){
   if(busy)return;
+  search.disabled=true;
   const g=++epoch,c=companyId();busy=true;refresh.disabled=more.disabled=review.disabled=true;result.replaceChildren();
   const active=()=>g===epoch&&allowed()&&companyId()===c&&host.isConnected&&(!order||orders.value===order);
   try{
@@ -24,9 +29,10 @@ function mount(host,{getClient,allowed,companyId}){
    const d=r.data;if(r.error||d?.company_id!==c||d.posting_authorized!==false)throw Error(r.error?.message||'Invalid financial evidence');
    if(!order){
     if(d.state!=='choose_order'||!Array.isArray(d.orders)||d.orders.length>100||d.orders.some(o=>!uuid(o.id))||(d.next_cursor!=null&&(!uuid(d.next_cursor)||d.next_cursor===cursor)))throw Error('Invalid job roster');
-    if(!append)orders.replaceChildren(new Option('Choose linked job',''));
-    const known=new Set(Array.from(orders.options,o=>o.value));for(const o of d.orders){if(!known.has(o.id)){orders.append(new Option(o.number+' · '+o.status,o.id));known.add(o.id);}}
-    cursor=d.next_cursor||null;more.hidden=!cursor;status.textContent=(orders.options.length-1)+' original company job(s) loaded.';
+    if(!append)roster.clear();
+    for(const o of d.orders)roster.set(o.id,o.number+' · '+o.status);
+    filter();
+    cursor=d.next_cursor||null;more.hidden=!cursor;status.textContent=roster.size+' original company job(s) loaded.';
    }else{
     if(d.state!=='invoice_continuity'||d.work_order_id!==order||d.invoice_generated!==false||d.financial_acceptance_certified!==false||typeof d.estimate_link_verified!=='boolean'||!Number.isSafeInteger(d.unlinked_extra_line_count)||d.unlinked_extra_line_count<0||!groups.every(([k])=>Array.isArray(d[k])&&d[k].length<=100))throw Error('Invalid invoice evidence');
     const money=v=>v===null||v===undefined?'not available':Number.isFinite(Number(v))?Number(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}):'invalid amount';
@@ -35,9 +41,19 @@ function mount(host,{getClient,allowed,companyId}){
     status.textContent=(!d.estimate_link_verified||d.unlinked_extra_line_count>0?'HOLD · Original scope or extra linkage needs review. ':'Review required · ')+ 'No invoice generated or financial posting authorized.';
    }
   }catch(e){if(g===epoch)status.textContent='HOLD · '+String(e.message||'Financial review unavailable');}
-  finally{if(g===epoch){busy=false;refresh.disabled=more.disabled=false;review.disabled=!orders.value;}}
+  finally{if(g===epoch){if(!allowed()||companyId()!==c){reset();return;}search.disabled=!roster.size;busy=false;refresh.disabled=more.disabled=false;review.disabled=!orders.value;}}
  }
- orders.addEventListener('change',()=>{epoch++;busy=false;result.replaceChildren();refresh.disabled=more.disabled=false;review.disabled=!orders.value;status.textContent='Review selected job to read current evidence.';});
+ function filter(){
+  const ref=orders.value,q=search.value.trim().toLowerCase();
+  const entries=[...roster].filter(([,label])=>label.toLowerCase().includes(q));
+  orders.replaceChildren(new Option('Choose linked job',''),...entries.map(([id,label])=>new Option(label,id)));
+  if(ref&&entries.some(([id])=>id===ref))orders.value=ref;
+  else if(ref){result.replaceChildren();status.textContent='Selection cleared. Choose a matching job.';}
+  review.disabled=busy||!orders.value;
+  count.textContent=entries.length+' of '+roster.size+' loaded jobs';
+ }
+ search.addEventListener('input',()=>{if(!allowed()||companyId()!==company){reset();return;}if(!busy)filter();});
+ orders.addEventListener('change',()=>{search.disabled=!roster.size;epoch++;busy=false;result.replaceChildren();refresh.disabled=more.disabled=false;review.disabled=!orders.value;status.textContent='Review selected job to read current evidence.';});
  refresh.addEventListener('click',()=>{reset();load(null);});more.addEventListener('click',()=>{if(cursor)load(null,true);});review.addEventListener('click',()=>load(orders.value));reset();return {reset};
 }
 window.YW615Continuity={mount};
