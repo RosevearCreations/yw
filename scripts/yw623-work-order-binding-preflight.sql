@@ -73,7 +73,8 @@ with company as (
    and w.payload->>'company_id'=w.company_id::text and w.payload->>'fixture_id'=w.fixture_id
    and w.payload->>'dataset_id'=w.dataset_id and w.payload->>'currency'='CAD'
    and w.payload->>'status' in ('scheduled_fixture','completed_fixture')) as simulation_ok,
-  exists(select 1 from public.work_orders e where e.work_order_number=w.fixture_id) as existing_number
+  exists(select 1 from public.work_orders e where e.work_order_number=w.fixture_id) as existing_number,
+  exists(select 1 from public.estimates e where e.estimate_number=w.payload->>'quotation_ref') as existing_quote
  from src w
  left join refs dc on dc.kind='customer' and dc.external_id=w.payload->>'customer_ref'
  left join refs dp on dp.kind='property' and dp.external_id=w.payload->>'property_ref'
@@ -99,7 +100,7 @@ with company as (
  where w.logical_table='work_orders'
 ), checked as (
  select *,binding_ok is true and dependencies_ok is true and quote_ok is true and amount_ok is true
-  and simulation_ok is true and not existing_number as mapping_ready from resolved
+  and simulation_ok is true and not existing_number and not existing_quote as mapping_ready from resolved
 ), totals as (
  select count(*) as source_jobs,count(distinct work_ref) as unique_jobs,
  count(*) filter(where mapping_ready) as mapped_jobs,
@@ -108,6 +109,7 @@ with company as (
  count(*) filter(where quote_ok is not true) as quote_errors,
  count(*) filter(where amount_ok is not true) as amount_errors,
  count(*) filter(where simulation_ok is not true) as unsafe_source_rows,
+ count(*) filter(where existing_quote) as estimate_number_conflicts,
  count(*) filter(where existing_number) as existing_number_conflicts,
  count(*) filter(where property_ref='RL-P001' and mapping_ready) as pilot_mapped_jobs,
  coalesce(sum(line_count),0) as mapped_line_count
