@@ -6,13 +6,18 @@ const money=n=>Number.isSafeInteger(n)&&n>=0?(n/100).toFixed(2)+' CAD':'invalid 
 const cents=s=>{if(!/^\d{1,8}(\.\d{1,2})?$/.test(s))throw Error('Enter a nonnegative amount with at most two decimals');const [a,b='']=s.split('.');return Number(a)*100+Number(b.padEnd(2,'0'));};
 function mount(host,{getClient,allowed,companyId}){
  const refresh=el('button','Refresh simulated receivables'),select=el('select'),review=el('button','Review selected invoice'),status=el('p'),out=el('div');
+ const search=el('input'),only=el('input'),filter=el('label'),matches=el('span');
+ search.type='search';search.autocomplete='off';search.placeholder='Invoice or customer reference';
+ search.setAttribute('aria-label','Search simulated invoices by invoice or customer reference');
+ only.type='checkbox';filter.append(only,el('span','Disputed invoices only'));
+ matches.setAttribute('aria-live','polite');
  select.setAttribute('aria-label','Simulated receivable invoice');status.setAttribute('role','status');refresh.type=review.type='button';
- host.replaceChildren(el('h3','Disputed invoice lines and receivables — private simulation'),el('p','Review the staged invoice balances, aging and disputed amounts. Source disputes are invoice-level only. An explicitly confirmed simulated line allocation is not a customer decision, a credit, a payment or a real reminder.'),refresh,select,review,status,out);
+ host.replaceChildren(el('h3','Disputed invoice lines and receivables — private simulation'),el('p','Review the staged invoice balances, aging and disputed amounts. Source disputes are invoice-level only. An explicitly confirmed simulated line allocation is not a customer decision, a credit, a payment or a real reminder.'),refresh,search,filter,matches,select,review,status,out);
  const roster=new Map();
  let epoch=0,busy=false;
  const active=g=>g===epoch&&allowed()&&companyId()===C&&host.isConnected;
- function controls(){refresh.disabled=select.disabled=busy;review.disabled=busy||!select.value;}
- function reset(){roster.clear();epoch++;busy=false;select.replaceChildren(new Option('Choose original invoice',''));out.replaceChildren();status.textContent='Refresh private receivables to begin.';controls();}
+ function controls(){search.disabled=only.disabled=busy||!roster.size;refresh.disabled=select.disabled=busy;review.disabled=busy||!select.value;}
+ function reset(){roster.clear();search.value='';only.checked=false;matches.textContent='';epoch++;busy=false;select.replaceChildren(new Option('Choose original invoice',''));out.replaceChildren();status.textContent='Refresh private receivables to begin.';controls();}
  async function request(g,name,args){const sb=getClient();if(!active(g)||!sb?.rpc||!sb?.auth?.getUser)throw Error('Rosevear Landscaping owner required');const u=await sb.auth.getUser();if(!active(g)||u.error||!u.data?.user?.id)throw Error('Session unavailable');const r=await sb.rpc(name,args);if(!active(g))throw Error('Workspace changed');const d=r.data;if(r.error||d?.company_id!==C||d.posting_authorized!==false||d.external_actions_authorized!==false)throw Error(r.error?.message||'Invalid private receipt');return d;}
  function run(fn){if(busy)return;const g=++epoch;busy=true;controls();Promise.resolve().then(()=>fn(g)).catch(e=>{if(active(g))status.textContent='HOLD · '+String(e.message||'Review unavailable');}).finally(()=>{if(g===epoch){busy=false;controls();}});}
  const amounts=(d,keys)=>keys.every(k=>Number.isSafeInteger(d[k])&&d[k]>=0);
@@ -24,14 +29,31 @@ function mount(host,{getClient,allowed,companyId}){
      rows.some(x=>!caps.has(x.line_ref)||!amounts(x,['amount_cents'])||!x.amount_cents||x.amount_cents>caps.get(x.line_ref))||
      sum(rows,'amount_cents')!==total)throw Error('Invalid allocation or line limit exceeded');
  }
- refresh.addEventListener('click',()=>run(async g=>{roster.clear();out.replaceChildren();select.replaceChildren(new Option('Choose original invoice',''));const d=await request(g,'ywi_618_demo_receivables',{p_invoice:null});
+ refresh.addEventListener('click',()=>run(async g=>{roster.clear();search.value='';only.checked=false;matches.textContent='';out.replaceChildren();select.replaceChildren(new Option('Choose original invoice',''));const d=await request(g,'ywi_618_demo_receivables',{p_invoice:null});
  if(d.state!=='private_receivable_roster'||d.reminder_delivery_allowed!==false||d.discrepancies!==0||!Array.isArray(d.invoices)||d.invoices.length>500||d.invoice_count!==d.invoices.length||!amounts(d,['outstanding_cents','disputed_cents','undisputed_cents'])||d.outstanding_cents!==d.disputed_cents+d.undisputed_cents||d.invoices.some(x=>typeof x.customer_ref!=='string'||!x.customer_ref.trim()||x.customer_ref!==x.customer_ref.trim()||!/^RL-DEMO-INV-[0-9]{4}$/.test(x.invoice_ref)||!amounts(x,['balance_cents','disputed_cents'])||x.disputed_cents>x.balance_cents))throw Error('Receivable totals or roster do not reconcile');
  if(!unique(d.invoices,'invoice_ref')||sum(d.invoices,'balance_cents')!==d.outstanding_cents||
     sum(d.invoices,'disputed_cents')!==d.disputed_cents)throw Error('Invoice rows do not reconcile');
  out.append(el('p','Outstanding: '+money(d.outstanding_cents)+' · Disputed: '+money(d.disputed_cents)+' · Undisputed: '+money(d.undisputed_cents)));
  for(const row of d.invoices)roster.set(row.invoice_ref,row);
- for(const x of [...d.invoices].sort((a,b)=>b.disputed_cents-a.disputed_cents||a.invoice_ref.localeCompare(b.invoice_ref)))select.append(new Option(x.invoice_ref+' · '+x.customer_ref+' · balance '+money(x.balance_cents)+(x.disputed_cents?' · DISPUTED':''),x.invoice_ref));
+ renderOptions();
  status.textContent=d.invoice_count+' simulated invoices · all external reminders disabled.';}));
+ function renderOptions(){
+  const ref=select.value,query=search.value.trim().toLowerCase();
+  const rows=[...roster.values()].filter(x=>(!only.checked||x.disputed_cents>0)&&
+   (x.invoice_ref.toLowerCase().includes(query)||x.customer_ref.toLowerCase().includes(query)));
+  select.replaceChildren(new Option('Choose original invoice',''));
+  for(const x of rows.sort((a,b)=>b.disputed_cents-a.disputed_cents||a.invoice_ref.localeCompare(b.invoice_ref)))select.append(new Option(x.invoice_ref+' · '+x.customer_ref+' · balance '+money(x.balance_cents)+(x.disputed_cents?' · DISPUTED':''),x.invoice_ref));
+  matches.textContent=rows.length+' of '+roster.size+' invoices';
+  if(ref&&rows.some(x=>x.invoice_ref===ref))select.value=ref;
+  else if(ref){out.replaceChildren();status.textContent='Selection cleared. Choose a matching invoice.';}
+  controls();
+ }
+ function applyFilter(){
+  if(!active(epoch)){reset();return;}
+  if(!busy)renderOptions();
+ }
+ search.addEventListener('input',applyFilter);
+ only.addEventListener('change',applyFilter);
  select.addEventListener('change',()=>{out.replaceChildren();status.textContent='Review selected original invoice.';controls();});
  review.addEventListener('click',()=>run(async g=>{out.replaceChildren();const ref=select.value,d=await request(g,'ywi_618_demo_receivables',{p_invoice:ref});
  if(d.state!=='private_receivable_review'||d.invoice_ref!==ref||d.reminder_delivery_allowed!==false||!amounts(d,['outstanding_cents','disputed_cents','undisputed_cents'])||d.outstanding_cents!==d.disputed_cents+d.undisputed_cents||!Array.isArray(d.lines)||d.lines.length>100||!Array.isArray(d.disputes)||d.tax_allocation_method!=='simulated_proportional_invoice_tax'||d.dispute_reminder_suppressed!==(d.disputed_cents>0))throw Error('Invalid invoice review');

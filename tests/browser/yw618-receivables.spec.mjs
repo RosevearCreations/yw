@@ -7,6 +7,7 @@ test('dispute balance, reminder suppression and explicit allocation',async({page
  const c='03bcf48e-a4f5-4427-9aba-b0f91f39b16b',ref='RL-DEMO-INV-0003';
  const common={company_id:c,posting_authorized:false,external_actions_authorized:false,reminder_delivery_allowed:false};
  const sb={auth:{getUser:async()=>({data:{user:{id:'fixture-owner'}}})},rpc:async(name,p)=>{
+ window.calls=(window.calls||0)+1;
  if(name==='ywi_618_allocate_demo_dispute')return {data:{...common,state:'simulated_dispute_allocation',invoice_ref:ref,allocations:window.badReceipt?[{line_ref:'LINE-B',amount_cents:5500}]:p.p_allocations}};
  if(!p.p_invoice)return {data:{...common,state:'private_receivable_roster',invoice_count:3,outstanding_cents:9800,disputed_cents:5500,undisputed_cents:4300,discrepancies:0,invoices:[{invoice_ref:ref,customer_ref:'RL-C001',balance_cents:window.badRoster?8200:8300,disputed_cents:5500},
  {invoice_ref:'RL-DEMO-INV-0004',customer_ref:'RL-C001',balance_cents:1000,disputed_cents:0},
@@ -20,7 +21,27 @@ test('dispute balance, reminder suppression and explicit allocation',async({page
  await expect(page.getByRole('status')).toContainText('Invoice rows do not reconcile');
  await page.evaluate(()=>window.badRoster=false);
  await page.getByRole('button',{name:'Refresh simulated receivables'}).click();
- await page.getByLabel('Simulated receivable invoice').selectOption('RL-DEMO-INV-0003');
+ const invoices=page.getByLabel('Simulated receivable invoice');
+ const search=page.getByRole('searchbox');
+ const disputed=page.getByLabel('Disputed invoices only');
+ await expect(search).toBeEnabled();
+ const calls=await page.evaluate(()=>window.calls);
+ await search.fill(' rl-c001 ');
+ await expect(invoices.locator('option')).toHaveCount(3);
+ await disputed.check();
+ await expect(invoices.locator('option')).toHaveCount(2);
+ await invoices.selectOption('RL-DEMO-INV-0003');
+ await search.fill('inv-0003');
+ await expect(invoices).toHaveValue('RL-DEMO-INV-0003');
+ await search.fill('rl-c002');
+ await expect(page.getByText('0 of 3 invoices')).toBeVisible();
+ await expect(invoices).toHaveValue('');
+ await expect(page.getByRole('button',{name:'Review selected invoice'})).toBeDisabled();
+ await disputed.uncheck();
+ await search.fill('');
+ await expect(invoices.locator('option')).toHaveCount(4);
+ expect(await page.evaluate(()=>window.calls)).toBe(calls);
+ await invoices.selectOption('RL-DEMO-INV-0003');
  const review=page.getByRole('button',{name:'Review selected invoice'});
  await page.evaluate(()=>window.wrongPayer=true);
  await review.click();
@@ -35,6 +56,9 @@ test('dispute balance, reminder suppression and explicit allocation',async({page
  await expect(statement.locator('li')).toHaveCount(2);
  await expect(statement).toContainText('RL-DEMO-INV-0004');
  await expect(statement).not.toContainText('RL-DEMO-INV-0005');
+ await search.fill('0003');
+ await expect(statement).toBeVisible();
+ await expect(statement.locator('li')).toHaveCount(2);
  await expect(page.getByText(/Undisputed payment preview: 28.00 CAD/)).toBeVisible();
  await expect(page.getByText('Dispute reminder suppressed. No external delivery.')).toBeVisible();
  await page.getByRole('button',{name:'Record simulated line allocation'}).click();
