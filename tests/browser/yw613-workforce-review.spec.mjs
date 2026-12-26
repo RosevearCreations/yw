@@ -9,6 +9,18 @@ test('owner reviews job evidence, stop work and unresolved quality without relea
   window.YW613Workforce.mount(document.querySelector('#host'),{getClient:()=>sb,allowed:()=>true,companyId:()=>c});
  });
  await page.getByRole('button',{name:'Refresh workforce work orders'}).click();
+ const filter=page.getByRole('searchbox'),jobs=page.getByRole('combobox');
+ await expect(filter).toBeEnabled();
+ await filter.fill('missing-job');
+ await expect(jobs.locator('option')).toHaveCount(1);
+ await filter.fill(' fixture-a ');
+ await expect(jobs.locator('option')).toHaveCount(2);
+ await page.getByLabel('Workforce review work order').selectOption('50000000-0000-4000-8000-000000000001');
+ await filter.fill('FIXTURE');
+ await expect(jobs).toHaveValue('50000000-0000-4000-8000-000000000001');
+ await filter.fill('missing-job');
+ await expect(jobs).toHaveValue('');
+ await filter.fill('');
  await page.getByLabel('Workforce review work order').selectOption('50000000-0000-4000-8000-000000000001');
  await page.getByRole('button',{name:'Review selected job workforce'}).click();
  await expect(page.getByText(/recorded paid minutes: 600/)).toBeVisible();
