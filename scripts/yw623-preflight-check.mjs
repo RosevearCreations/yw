@@ -82,6 +82,16 @@ do $$begin
  update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{line_total_cad}','"bad"') where fixture_id='L1';
  if not exists(select 1 from binding_result where mapped_jobs=0 and amount_errors=1) then raise exception 'Malformed amount accepted';end if;
  update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{line_total_cad}','"100"') where fixture_id='L1';
+ -- 1.9999 x 50 rounds to 100.00, but numeric(12,2) would silently change quantity.
+ update yw617_demo_private.source_rows set payload=payload||'{"quantity":"1.9999"}' where fixture_id='L1';
+ if not exists(select from binding_result where mapped_jobs=0 and amount_errors=1) then raise exception 'Lossy quantity accepted';end if;
+ update yw617_demo_private.source_rows set payload=payload||'{"quantity":"2.0000"}' where fixture_id='L1';
+ if not exists(select from binding_result where mapped_jobs=1) then raise exception 'Exact trailing zeros rejected';end if;
+ insert into yw617_demo_private.source_rows(company_id,dataset_id,logical_table,fixture_id,payload)
+ select company_id,dataset_id,logical_table,'W2',payload||'{"fixture_id":"W2"}' from yw617_demo_private.source_rows where fixture_id='W1';
+ if not exists(select from binding_result where dependency_errors=2 and mapped_jobs=0 and jsonb_array_length(pilot_plan)=0)
+ then raise exception 'Shared quote or booking admitted';end if;
+ delete from yw617_demo_private.source_rows where fixture_id='W2' and logical_table='work_orders';
  update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{unit_price_cad}','"49"') where fixture_id='L1';
  if not exists(select 1 from binding_result where mapped_jobs=0 and amount_errors=1) then raise exception 'Inconsistent unit price accepted';end if;
  update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{unit_price_cad}','"50"') where fixture_id='L1';

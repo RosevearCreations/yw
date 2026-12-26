@@ -12,6 +12,18 @@ async function setup(page,foreign=false,posting=false){
 }
 test('visible variance and unlinked extra stay under review',async({page})=>{
  await setup(page);
+ const filter=page.getByRole('searchbox'),jobs=page.getByRole('combobox');
+ await expect(filter).toBeEnabled();
+ await filter.fill('missing-job');
+ await expect(jobs.locator('option')).toHaveCount(1);
+ await filter.fill(' fixture-a ');
+ await expect(jobs.locator('option')).toHaveCount(2);
+ await page.getByLabel('Financial review work order').selectOption('50000000-0000-4000-8000-000000000001');
+ await filter.fill('FIXTURE');
+ await expect(jobs).toHaveValue('50000000-0000-4000-8000-000000000001');
+ await filter.fill('missing-job');
+ await expect(jobs).toHaveValue('');
+ await filter.fill('');
  await page.getByLabel('Financial review work order').selectOption('50000000-0000-4000-8000-000000000001');
  await page.getByRole('button',{name:'Review estimate-to-invoice continuity'}).click();
  await expect(page.getByText(/Difference: 35.00/)).toBeVisible();
