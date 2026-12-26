@@ -434,6 +434,61 @@ do $$declare c uuid:='03bcf48e-a4f5-4427-9aba-b0f91f39b16b';e uuid:=current_sett
  begin perform public.ywi_rpc_create_scoped_work_order_421(c,'landscape','Foreign caller',e);raise exception 'Foreign caller allowed';exception when raise_exception then if sqlerrm not like '421 company service disabled or owner mismatch%' then raise;end if;end;
  perform set_config('test.uid','10000000-0000-4000-8000-000000000001',true);
 end$$;
+-- 2026-12-26 catalog snapshot: these three relations have RLS with no
+-- browser policies. Exercise non-owner DB roles, not just simulated user IDs.
+savepoint role_probe;
+alter table public.estimates enable row level security;
+alter table public.work_orders enable row level security;
+alter table public.work_order_lines enable row level security;
+grant usage on schema public to anon,authenticated;
+grant select,insert,update,delete on public.estimates,public.work_orders,public.work_order_lines to anon,authenticated;
+alter table public.ywi_new_work_gate_receipts_421 enable row level security;
+grant select on public.ywi_new_work_gate_receipts_421 to authenticated;
+grant select on public.ywi_companies to authenticated;
+grant usage on schema auth to authenticated;
+grant execute on function auth.uid() to authenticated;
+create policy ywi_421_owner_receipts on public.ywi_new_work_gate_receipts_421
+ for select to authenticated using(exists(select 1 from public.ywi_companies c
+ where c.id=company_id and c.owner_user_id=(select auth.uid())));
+create function pg_temp.assert_private_drafts() returns void language plpgsql security invoker as $$
+begin
+ if exists(select from public.estimates) or exists(select from public.work_orders)
+ or exists(select from public.work_order_lines) then raise exception 'Direct draft disclosure';end if;
+ update public.work_orders set status='cancelled';
+ if found then raise exception 'Direct draft change';end if;
+ delete from public.work_order_lines;
+ if found then raise exception 'Direct line delete';end if;
+ begin
+  insert into public.work_order_lines values(gen_random_uuid(),md5('work:RL-DEMO-WO-0001')::uuid,4,'labour','Denied',1,1,1);
+  raise exception 'Direct line insert allowed';
+ exception when insufficient_privilege then null;end;
+end$$;
+set local role anon;
+select pg_temp.assert_private_drafts();
+do $$begin
+ begin perform public.ywi_rpc_create_scoped_work_order_421('03bcf48e-a4f5-4427-9aba-b0f91f39b16b','landscape','Anonymous attempt',null);
+ raise exception 'Anonymous job allowed';exception when insufficient_privilege then null;end;
+end$$;
+reset role;
+set local role authenticated;
+select pg_temp.assert_private_drafts();
+do $$declare c uuid:='03bcf48e-a4f5-4427-9aba-b0f91f39b16b'; w uuid; begin
+ if (select count(*) from public.ywi_new_work_gate_receipts_421 where company_id=c)<>19 then raise exception 'Owner receipt visibility';end if;
+ w:=public.ywi_rpc_create_scoped_work_order_421(c,'landscape','Owner role test',current_setting('test.estimate')::uuid);
+ if not exists(select from public.ywi_new_work_gate_receipts_421 where target_id=w and actor_user_id=auth.uid() and company_id=c)
+ then raise exception 'Missing scoped owner receipt';end if;
+ perform set_config('test.uid','10000000-0000-4000-8000-000000000002',true);
+ if exists(select from public.ywi_new_work_gate_receipts_421 where company_id=c) then raise exception 'Foreign receipt visible';end if;
+ perform pg_temp.assert_private_drafts();
+ begin perform public.ywi_rpc_create_scoped_work_order_421(c,'landscape','Foreign role test',current_setting('test.estimate')::uuid);
+ raise exception 'Foreign role allowed';exception when raise_exception then if sqlerrm not like '421 company service disabled or owner mismatch%' then raise;end if;end;
+end$$;
+reset role;
+rollback to role_probe;
+do $$begin
+ if (select count(*) from public.work_orders)<>10 or (select count(*) from public.work_order_lines)<>24
+ or (select count(*) from public.ywi_new_work_gate_receipts_421)<>19 then raise exception 'Role probe rollback failed';end if;
+end$$;
 ${read('sql/yw623_scoped_estimate_work_order_rollback_STAGING_ONLY.sql')}
 do $$begin
  begin perform public.ywi_rpc_create_scoped_work_order_421('03bcf48e-a4f5-4427-9aba-b0f91f39b16b','landscape','Original rollback',current_setting('test.estimate')::uuid);raise exception 'Rollback not restored';exception when raise_exception then if sqlerrm not like '422 work order/source estimate% mismatch' then raise;end if;end;
