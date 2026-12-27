@@ -26,6 +26,12 @@ const expected=Array.from({length:8},(_,i)=>{
 const jobs=JSON.parse(read('scripts/fixtures/yw623-rl-p001-drafts.json'));
 deepStrictEqual(jobs,expected,'Staged pilot changed. Reconcile before inserting drafts.');
 const literal=JSON.stringify(jobs).replaceAll("'","''");
+const full=JSON.parse(read('scripts/fixtures/yw623-all-drafts.json'));
+if(full.length!==300||new Set(full.map(x=>x.property)).size!==30||
+ full.some((x,i)=>x.ref!=='RL-DEMO-WO-'+String(i+1).padStart(4,'0')||!/^RL-P[0-9]{3}$/.test(x.property)))
+ throw Error('Invalid full draft projection');
+deepStrictEqual(full.filter(x=>x.property==='RL-P001').map(({property,...job})=>job),jobs);
+const fullLiteral=JSON.stringify(full).replaceAll("'","''");
 const sql=`
 begin;
 do $$begin if current_database()<>'yw617_ci' then raise exception 'Wrong database';end if;end$$;
@@ -294,16 +300,20 @@ create temp table pilot_review as select job->>'ref' as ref,job from pilot_sourc
 alter table pilot_review add primary key(ref);
 -- Transactional, replay-safe draft import only. Historical fixture statuses are never
 -- copied into canonical status. No dispatch, accounting, real billing or user provisioning.
-create function pg_temp.import_pilot() returns integer language plpgsql as $$
+create function pg_temp.import_pilot(batch_size integer default 8) returns integer language plpgsql as $$
 declare j jsonb;l jsonb; n integer; inserted integer:=0; c uuid:='03bcf48e-a4f5-4427-9aba-b0f91f39b16b';cl uuid:='30000000-0000-4000-8000-000000000001';site uuid:='40000000-0000-4000-8000-000000000001';e uuid;w uuid;lid uuid;amt numeric;
 begin
- if current_database()<>'yw617_ci' or (select count(*) from pilot_source)<>8 then raise exception 'Wrong pilot scope';end if;
- if (select count(distinct job->>'ref') from pilot_source)<>8
-    or (select count(distinct job->>'booking') from pilot_source)<>8
-    or (select count(distinct job->>'quote') from pilot_source)<>8 then raise exception 'Duplicate or missing pilot identity';end if;
+ if current_database()<>'yw617_ci' or batch_size is null or batch_size not in(8,300) or (select count(*) from pilot_source)<>batch_size then raise exception 'Wrong pilot scope';end if;
+ if (select count(distinct job->>'ref') from pilot_source)<>batch_size
+    or (select count(distinct job->>'booking') from pilot_source)<>batch_size
+    or (select count(distinct job->>'quote') from pilot_source)<>batch_size then raise exception 'Duplicate or missing pilot identity';end if;
  for j in select job from pilot_source order by job->>'ref' loop
+  if batch_size=300 then
+   cl:=md5('client:'||(j->>'property'))::uuid;
+   site:=md5('site:'||(j->>'property'))::uuid;
+  end if;
   perform public.ywi_421_assert_company_new_work(c,j->>'service',cl,site);
-  if j->>'ref' !~ '^RL-DEMO-WO-000[1-8]$' or j->>'quote' !~ '^RL-DEMO-QUO-[0-9]{4}$' or jsonb_array_length(j->'lines')<>3 then raise exception 'Invalid fixture';end if;
+  if j->>'ref' !~ '^RL-DEMO-WO-[0-9]{4}$' or j->>'quote' !~ '^RL-DEMO-QUO-[0-9]{4}$' or jsonb_array_length(j->'lines') not in (3,4) then raise exception 'Invalid fixture';end if;
   select sum((value->>'total')::numeric) into amt from jsonb_array_elements(j->'lines');
   if amt<>(j->>'subtotal')::numeric or amt+(j->>'tax')::numeric<>(j->>'total')::numeric then raise exception 'Unbalanced fixture';end if;
   if not exists(select from pilot_review r where r.ref=j->>'ref' and r.job=j)
@@ -312,7 +322,7 @@ begin
   if exists(select from public.estimates where id=e) <> exists(select from public.work_orders where id=w)
    then raise exception 'Partial pilot pair';end if;
   if exists(select from public.work_orders where id=w) and
-    ((select count(*) from public.work_order_lines where work_order_id=w)<>3 or
+    ((select count(*) from public.work_order_lines where work_order_id=w)<>jsonb_array_length(j->'lines') or
      (select count(*) from public.ywi_new_work_gate_receipts_421 where company_id=c and service_module_key=j->>'service'
        and actor_user_id=auth.uid() and ((target_table='estimates' and target_id=e) or (target_table='work_orders' and target_id=w)))<>2) then raise exception 'Incomplete pilot history';end if;
   if not exists(select 1 from public.estimates where id=e) then
@@ -354,6 +364,49 @@ do $$declare c uuid:='03bcf48e-a4f5-4427-9aba-b0f91f39b16b'; a uuid:='10000000-0
  begin perform pg_temp.import_pilot();raise exception 'Unbalanced batch accepted';exception when raise_exception then if sqlerrm<>'Unbalanced fixture' then raise;end if;end;
  if (select count(*) from public.work_orders)<>0 or (select count(*) from public.estimates)<>0 or (select count(*) from public.work_order_lines)<>0 or (select count(*) from public.ywi_new_work_gate_receipts_421)<>0 then raise exception 'Atomic rollback failed';end if;
  update pilot_source set job=jsonb_set(job,'{subtotal}','"310.88"') where job->>'ref'='RL-DEMO-WO-0008';
+end$$;
+-- Full staged synthetic rehearsal, transaction-local and independent of the eight-job probes.
+savepoint full_batch;
+truncate pilot_source,pilot_review;
+insert into pilot_source select value from jsonb_array_elements('${fullLiteral}'::jsonb);
+insert into pilot_review select job->>'ref',job from pilot_source;
+create temp table full_links as select distinct md5('client:'||(job->>'property'))::uuid as client,
+ md5('site:'||(job->>'property'))::uuid as site from pilot_source;
+insert into public.clients select client,true from full_links;
+insert into public.client_sites select site,client,true from full_links;
+insert into public.ywi_company_client_links_422 select '03bcf48e-a4f5-4427-9aba-b0f91f39b16b',client from full_links;
+insert into public.ywi_company_site_links_422 select '03bcf48e-a4f5-4427-9aba-b0f91f39b16b',client,site from full_links;
+do $$begin
+ if pg_temp.import_pilot(300)<>300 then raise exception 'Full import count';end if;
+ if pg_temp.import_pilot(300)<>0 then raise exception 'Full replay duplicated drafts';end if;
+ if (select count(*) from public.estimates)<>300 or (select count(*) from public.work_order_lines)<>933
+ or (select count(*) from public.work_order_lines where line_type='extra')<>33
+ or (select count(*) from public.ywi_new_work_gate_receipts_421)<>600
+ or (select count(distinct client_site_id) from public.work_orders)<>30
+ or (select count(*) from public.work_orders where accounting_trigger_status='not_required' and status='draft')<>300
+ or (select sum(total_amount) from public.work_orders)<>262974.45
+ then raise exception 'Full draft controls failed';end if;
+ if exists(
+  select 1 from (values
+   ('arboriculture',21,63,26316.57),
+   ('construction',55,173,94629.30),
+   ('landscape',73,228,51499.75),
+   ('septic',8,25,10774.59),
+   ('snow_plowing',38,118,35620.56),
+   ('snow_removal',94,292,33416.76),
+   ('water_parks',11,34,10716.92)
+  ) expected(service,jobs,lines,amount)
+  full join (select service_module_key service,count(*) jobs,sum(line_count) lines,sum(total_amount) amount
+   from public.work_orders group by service_module_key) actual using(service)
+  where (expected.jobs,expected.lines,expected.amount) is distinct from (actual.jobs,actual.lines,actual.amount)
+ ) then raise exception 'Per-service draft totals differ';end if;
+end$$;
+rollback to full_batch;
+do $$begin
+ if exists(select from public.estimates) or exists(select from public.work_orders)
+ or exists(select from public.work_order_lines) or exists(select from public.ywi_new_work_gate_receipts_421)
+ or (select count(*) from public.ywi_company_site_links_422)<>1 or (select count(*) from pilot_source)<>8
+ then raise exception 'Full rollback failed';end if;
 end$$;
 savepoint before_drafts;
 do $$begin
@@ -526,4 +579,4 @@ end$$;
 rollback;
 `;
 execFileSync('psql',['-X','-v','ON_ERROR_STOP=1'],{input:sql,stdio:['pipe','inherit','inherit']});
-console.log('Isolated original-guard draft pilot: 8 jobs, 24 lines, 8 quotes, 16 guard receipts; rollback and replay checked. Not a production import.');
+console.log('Full rehearsal: 300 jobs, 933 lines, seven services. Isolated pilot: 8 jobs, 24 lines, 8 quotes, 16 guard receipts; rollback and replay checked. Not a production import.');
