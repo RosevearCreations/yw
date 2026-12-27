@@ -1,3 +1,4 @@
+import {deepStrictEqual} from 'node:assert';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 // Only disposable GitHub CI Postgres; never a production migration or import entrypoint.
@@ -17,10 +18,13 @@ const guards=[
 ].join('\n');
 // Minimized exact monetary projection of eight original RL-P001 staged jobs, 2026-12-14.
 // Identifiers here are fictional fixture refs only. No production UUIDs, addresses or credentials.
-const jobs=Array.from({length:8},(_,i)=>{
+const expected=Array.from({length:8},(_,i)=>{
  const snow=i>=4,quote=[1,2,3,5,6,7,8,10][i],ref='RL-DEMO-WO-'+String(i+1).padStart(4,'0');
  return {ref,quote:'RL-DEMO-QUO-'+String(quote).padStart(4,'0'),booking:'RL-DEMO-BKG-'+String(quote).padStart(4,'0'),service:snow?'snow_removal':'landscape',source_status:[3,7].includes(i)?'scheduled_fixture':'completed_fixture',subtotal:snow?'310.88':'620.00',tax:snow?'40.41':'80.60',total:snow?'351.29':'700.60',lines:(snow?[['labour','4','62.00','248.00'],['equipment','2','30.00','60.00'],['material','2','1.44','2.88']]:[['labour','6','65.00','390.00'],['equipment','3','45.00','135.00'],['material','2','47.50','95.00']]).map(([type,quantity,price,total],j)=>({ref:'RL-DEMO-WOL-'+String(i*3+j+1).padStart(4,'0'),type,quantity,price,total}))};
 });
+// Actual synthetic projection from the read-only preflight, 2026-12-27.
+const jobs=JSON.parse(read('scripts/fixtures/yw623-rl-p001-drafts.json'));
+deepStrictEqual(jobs,expected,'Staged pilot changed. Reconcile before inserting drafts.');
 const literal=JSON.stringify(jobs).replaceAll("'","''");
 const sql=`
 begin;

@@ -28,12 +28,18 @@ with fixtures(logical_table,fixture_id,payload) as (values
  ('bookings','B1','{"scheduled_start":"2026-12-01T09:00Z","scheduled_end":"2026-12-01T11:00Z","external_notice_allowed":false,"status":"confirmed","quotation_ref":"Q1","customer_ref":"RL-C001","property_ref":"RL-P001","zone_ref":"RL-P001:driveway","service_key":"landscape","crew_ref":"C1"}'::jsonb),
  ('crews','C1','{"service_key":"landscape"}'::jsonb),
  ('work_orders','W1','{"scheduled_start":"2026-12-01T09:00Z","scheduled_end":"2026-12-01T11:00Z","approved_extra_cad":"35","quotation_ref":"Q1","booking_ref":"B1","crew_ref":"C1","customer_ref":"RL-C001","property_ref":"RL-P001","zone_ref":"RL-P001:driveway","service_key":"landscape","status":"scheduled_fixture","currency":"CAD","subtotal_cad":"100","tax_cad":"13","total_cad":"113","field_release_authorized":false}'::jsonb),
- ('work_order_lines','L1','{"work_order_ref":"W1","line_total_cad":"100","quantity":"2","unit_price_cad":"50"}'::jsonb)
+ ('work_order_lines','L1','{"work_order_ref":"W1","line_type":"labour","line_total_cad":"65","quantity":"2","unit_price_cad":"32.50"}'::jsonb),
+ ('work_order_lines','L2','{"work_order_ref":"W1","line_type":"extra","line_total_cad":"35","quantity":"1","unit_price_cad":"35"}'::jsonb)
 ) insert into yw617_demo_private.source_rows(company_id,dataset_id,logical_table,fixture_id,payload)
  select '03bcf48e-a4f5-4427-9aba-b0f91f39b16b','RL-OPS-2026-V1',logical_table,fixture_id,payload||jsonb_build_object('fixture_id',fixture_id,'company_id','03bcf48e-a4f5-4427-9aba-b0f91f39b16b','dataset_id','RL-OPS-2026-V1','synthetic',true) from fixtures;
 create temporary view binding_result as ${source};
 do $$begin
- if not exists(select 1 from binding_result where source_jobs=1 and mapped_jobs=1 and mapped_line_count=1 and pilot_mapped_jobs=1 and jsonb_array_length(pilot_plan)=1 and mapping_state='MAPPING_INCOMPLETE' and not import_executed and not field_release_authorized and not financial_posting_authorized) then raise exception 'Valid binding or incomplete dataset guard failed';end if;
+ if not exists(select 1 from binding_result where source_jobs=1 and mapped_jobs=1 and mapped_line_count=2 and isolated_drafts='[]'::jsonb and pilot_mapped_jobs=1 and jsonb_array_length(pilot_plan)=1 and mapping_state='MAPPING_INCOMPLETE' and not import_executed and not field_release_authorized and not financial_posting_authorized) then raise exception 'Valid binding or incomplete dataset guard failed';end if;
+ update yw617_demo_private.source_rows set payload=payload||'{"line_type":"material"}' where fixture_id='L2';
+ if not exists(select from binding_result where mapped_jobs=0 and quote_errors=1) then raise exception 'Disguised extra accepted';end if;
+ update yw617_demo_private.source_rows set payload=payload||'{"line_type":"unknown"}' where fixture_id='L2';
+ if not exists(select from binding_result where mapped_jobs=0 and amount_errors=1) then raise exception 'Unknown type accepted';end if;
+ update yw617_demo_private.source_rows set payload=payload||'{"line_type":"extra"}' where fixture_id='L2';
  update yw617_demo_private.source_rows set payload=payload||'{"approved_extra_cad":"34"}' where fixture_id='W1';
  if not exists(select 1 from binding_result where mapped_jobs=0 and quote_errors=1) then raise exception 'Invalid approved_extra_cad accepted';end if;
  update yw617_demo_private.source_rows set payload=payload||'{"approved_extra_cad":"35"}' where fixture_id='W1';
@@ -81,8 +87,8 @@ do $$begin
  update yw617_demo_private.source_rows set payload=payload-'field_release_authorized' where fixture_id='B1';
  update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{line_total_cad}','"bad"') where fixture_id='L1';
  if not exists(select 1 from binding_result where mapped_jobs=0 and amount_errors=1) then raise exception 'Malformed amount accepted';end if;
- update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{line_total_cad}','"100"') where fixture_id='L1';
- -- 1.9999 x 50 rounds to 100.00, but numeric(12,2) would silently change quantity.
+ update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{line_total_cad}','"65"') where fixture_id='L1';
+ -- 1.9999 x 32.50 rounds to 65.00, but numeric(12,2) would silently change quantity.
  update yw617_demo_private.source_rows set payload=payload||'{"quantity":"1.9999"}' where fixture_id='L1';
  if not exists(select from binding_result where mapped_jobs=0 and amount_errors=1) then raise exception 'Lossy quantity accepted';end if;
  update yw617_demo_private.source_rows set payload=payload||'{"quantity":"2.0000"}' where fixture_id='L1';
@@ -94,7 +100,7 @@ do $$begin
  delete from yw617_demo_private.source_rows where fixture_id='W2' and logical_table='work_orders';
  update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{unit_price_cad}','"49"') where fixture_id='L1';
  if not exists(select 1 from binding_result where mapped_jobs=0 and amount_errors=1) then raise exception 'Inconsistent unit price accepted';end if;
- update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{unit_price_cad}','"50"') where fixture_id='L1';
+ update yw617_demo_private.source_rows set payload=jsonb_set(payload,'{unit_price_cad}','"32.50"') where fixture_id='L1';
  update public.clients set is_active=false;
  if not exists(select 1 from binding_result where mapped_jobs=0 and binding_errors=1) then raise exception 'Inactive customer accepted';end if;
  update public.clients set is_active=true;
