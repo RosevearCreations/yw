@@ -5,14 +5,18 @@ const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 function mount(host,{getClient,allowed,companyId}){
  let epoch=0,busy=false,actor=null,company=null,cursor=null;
  const status=el('p','Refresh the original linked work orders to begin.');status.setAttribute('role','status');
+ const search=el('input'),count=el('span'),roster=new Map();
+ search.type='search';search.placeholder='Job number or status';search.autocomplete='off';
+ search.setAttribute('aria-label','Search loaded resource jobs');count.setAttribute('aria-live','polite');
  const orders=el('select');orders.setAttribute('aria-label','Resource review work order');
  const result=el('div'),refresh=el('button','Refresh resource work orders'),review=el('button','Review selected job resources');
  const more=el('button','Load more work orders');more.type='button';more.hidden=true;
  refresh.type=review.type='button';review.disabled=true;
- host.replaceChildren(el('h3','Materials, inventory & equipment intelligence'),el('p','Review the original job estimates, receipts, issues and equipment checkout evidence. This is not a stock balance, purchase order, invoice or equipment clearance.'),refresh,more,orders,review,status,result);
- function reset(){epoch++;busy=false;actor=null;company=null;cursor=null;more.hidden=true;orders.replaceChildren(new Option('Choose linked work order',''));review.disabled=true;refresh.disabled=false;result.replaceChildren();status.textContent='Refresh the original linked work orders to begin.';}
+ host.replaceChildren(el('h3','Materials, inventory & equipment intelligence'),el('p','Review the original job estimates, receipts, issues and equipment checkout evidence. This is not a stock balance, purchase order, invoice or equipment clearance.'),refresh,more,search,count,orders,review,status,result);
+ function reset(){search.disabled=true;search.value=count.textContent='';roster.clear();orders.disabled=false;epoch++;busy=false;actor=null;company=null;cursor=null;more.hidden=true;orders.replaceChildren(new Option('Choose linked work order',''));review.disabled=true;refresh.disabled=false;result.replaceChildren();status.textContent='Refresh the original linked work orders to begin.';}
  async function load(order,append=false){
   if(busy)return;
+  search.disabled=orders.disabled=true;
   const g=++epoch,c=companyId();busy=true;refresh.disabled=review.disabled=more.disabled=true;result.replaceChildren();
   try{
    const sb=getClient();if(!allowed()||!uuid(c)||!sb?.auth?.getUser||!sb?.rpc)throw Error('Verified company owner required');
@@ -28,10 +32,11 @@ function mount(host,{getClient,allowed,companyId}){
    if(!order){
     if(d.state!=='choose_order'||!Array.isArray(d.orders)||d.orders.length>100||d.orders.some(o=>!uuid(o.id)))throw Error('Invalid work order roster');
     if(d.next_cursor!=null&&(!uuid(d.next_cursor)||d.next_cursor===cursor))throw Error('Invalid work order cursor');
-    if(!append)orders.replaceChildren(new Option('Choose linked work order',''));
-    const known=new Set(Array.from(orders.options,o=>o.value));for(const o of d.orders){if(!known.has(o.id)){orders.append(new Option(o.number+' · '+o.status,o.id));known.add(o.id);}}
+    if(!append)roster.clear();
+    for(const o of d.orders)roster.set(o.id,o.number+' · '+o.status);
+    filter();
     cursor=d.next_cursor||null;more.hidden=!cursor;
-    status.textContent=orders.options.length>1?(orders.options.length-1)+' original linked work order(s) loaded.':'No linked work orders. Importing photographs does not create jobs.';
+    status.textContent=roster.size?roster.size+' original linked work order(s) loaded.':'No linked work orders. Importing photographs does not create jobs.';
    }else{
     if(d.state!=='job_resources'||d.work_order_id!==order||d.field_release_authorized!==false||d.global_stock_balance_verified!==false||!['planned','received','issued','equipment'].every(k=>Array.isArray(d[k])&&d[k].length<=100))throw Error('Invalid job resource receipt');
     const groups=[['planned','Planned materials',['description','quantity','received_quantity']],['received','Original receipts',['receipt_number','receipt_status','description','quantity']],['issued','Original material issues',['issue_number','issue_status','description','quantity','usage_type','allocation_evidence']],['equipment','Original equipment sign-outs',['equipment_code','equipment_name','verification_status','checkout_safety_test_status','is_locked_out','defect_status','identifier_registered','next_service_due_date','next_inspection_due_date','open_service_tasks','allocation_evidence','field_release']]];
@@ -88,8 +93,18 @@ function mount(host,{getClient,allowed,companyId}){
 
 
    }
-  }catch(e){if(g===epoch)status.textContent='HOLD · '+String(e.message||'Review unavailable');}finally{if(g===epoch){busy=false;refresh.disabled=more.disabled=false;review.disabled=!orders.value;}}
+  }catch(e){if(g===epoch)status.textContent='HOLD · '+String(e.message||'Review unavailable');}finally{if(g===epoch){if(!allowed()||companyId()!==c){reset();return;}search.disabled=!roster.size;orders.disabled=busy=false;refresh.disabled=more.disabled=false;review.disabled=!orders.value;}}
  }
+ function filter(){
+  const ref=orders.value,q=search.value.trim().toLowerCase();
+  const rows=[...roster].filter(([,label])=>label.toLowerCase().includes(q));
+  orders.replaceChildren(new Option('Choose linked work order',''),...rows.map(([id,label])=>new Option(label,id)));
+  if(ref&&rows.some(([id])=>id===ref))orders.value=ref;
+  else if(ref){result.replaceChildren();status.textContent='Selection cleared. Choose a matching job.';}
+  count.textContent=rows.length+' of '+roster.size+' loaded jobs';
+  review.disabled=busy||!orders.value;
+ }
+ search.addEventListener('input',()=>{if(!allowed()||companyId()!==company){reset();return;}if(!busy)filter();});
  orders.addEventListener('change',()=>{result.replaceChildren();review.disabled=busy||!orders.value;});
  refresh.addEventListener('click',()=>{reset();load(null);});review.addEventListener('click',()=>load(orders.value));more.addEventListener('click',()=>{if(cursor)load(null,true);});
  reset();return {reset};
