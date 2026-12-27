@@ -66,7 +66,18 @@ test('paged work orders and job-scoped equipment identifier review',async({page}
   window.YW612Resources.mount(document.querySelector('#host'),{getClient:()=>sb,allowed:()=>true,companyId:()=>c});
  });
  await page.getByRole('button',{name:'Refresh resource work orders'}).click();
+ const search=page.getByLabel('Search loaded resource jobs'),jobs=page.getByLabel('Resource review work order');
+ await search.fill(' page-2 ');
+ await expect(jobs.locator('option')).toHaveCount(1);
  await page.getByRole('button',{name:'Load more work orders'}).click();
+ await expect(jobs.locator('option')).toHaveCount(2);
+ await jobs.selectOption({index:1});
+ await search.fill('SCHEDULED');
+ await expect(jobs).not.toHaveValue('');
+ await search.fill('page-1');
+ await expect(jobs).toHaveValue('');
+ await expect(page.getByRole('button',{name:'Review selected job resources'})).toBeDisabled();
+ await search.fill('');
  await expect(page.getByLabel('Resource review work order').locator('option')).toHaveCount(3);
  await expect(page.getByRole('button',{name:'Load more work orders'})).toBeHidden();
  await page.getByLabel('Resource review work order').selectOption('50000000-0000-4000-8000-000000000001');
@@ -78,4 +89,6 @@ test('paged work orders and job-scoped equipment identifier review',async({page}
  await page.getByLabel('Equipment identifier or scanned QR value').fill('FOREIGN');
  await page.getByRole('button',{name:'Review equipment identifier'}).click();
  await expect(page.getByText('Identifier not available for this job. No release authorized.')).toBeVisible();
+ await search.fill('page-2');
+ await expect(page.getByLabel('Equipment identifier or scanned QR value')).toHaveCount(0);
 });
