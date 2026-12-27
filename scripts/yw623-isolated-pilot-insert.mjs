@@ -39,6 +39,13 @@ create table public.ywi_company_service_modules(company_id uuid,module_key text,
 create table public.estimates(id uuid primary key,company_id uuid not null,service_module_key text not null,client_id uuid,client_site_id uuid,status text not null,estimate_number text unique not null,foreign key(company_id,service_module_key) references public.ywi_company_service_modules);
 create table public.work_orders(id uuid primary key,company_id uuid not null,service_module_key text not null,client_id uuid,client_site_id uuid,estimate_id uuid references public.estimates,status text not null,work_order_number text unique not null,subtotal numeric(12,2),tax_total numeric(12,2),total_amount numeric(12,2),foreign key(company_id,service_module_key) references public.ywi_company_service_modules);
 create table public.work_order_lines(id uuid primary key,work_order_id uuid references public.work_orders not null,line_order integer not null,line_type text not null,description text not null,quantity numeric(12,2) not null,unit_price numeric(12,2) not null,line_total numeric(12,2) not null,unique(work_order_id,line_order));
+-- Selected lifecycle defaults and checks from the public catalog, 2026-12-27.
+alter table public.estimates add column approval_status text default 'draft'
+ check(approval_status in ('draft','pending','approved','rejected','converted'));
+alter table public.work_orders
+ add column approval_status text default 'draft' check(approval_status in ('draft','pending','approved','rejected','released','completed')),
+ add column completion_review_status text default 'draft' check(completion_review_status in ('draft','pending','approved','rejected','ready_for_accounting')),
+ add column accounting_trigger_status text default 'pending' check(accounting_trigger_status in ('pending','queued','posted','failed','not_required'));
 create table public.ywi_new_work_gate_receipts_421(company_id uuid,service_module_key text,target_table text,target_id uuid,actor_user_id uuid,unique(target_table,target_id));
 -- YW631 #927. Calculation functions from the YW public catalog, 2026-12-22.
 -- Only columns used by the original triggers are added to the disposable schema.
@@ -307,11 +314,14 @@ begin
   if not exists(select 1 from public.estimates where id=e) then
    insert into public.estimates values(e,c,j->>'service',cl,site,'draft',j->>'quote');
   end if;
-  if not exists(select 1 from public.estimates where id=e and company_id=c and service_module_key=j->>'service' and client_id=cl and client_site_id=site and status='draft' and estimate_number=j->>'quote') then raise exception 'Estimate conflict';end if;
+  if not exists(select 1 from public.estimates where id=e and company_id=c and service_module_key=j->>'service' and client_id=cl and client_site_id=site and status='draft' and approval_status='draft' and estimate_number=j->>'quote') then raise exception 'Estimate conflict';end if;
   if not exists(select 1 from public.work_orders where id=w) then
-   insert into public.work_orders values(w,c,j->>'service',cl,site,e,'draft',j->>'ref',(j->>'subtotal')::numeric,(j->>'tax')::numeric,(j->>'total')::numeric); inserted:=inserted+1;
+   insert into public.work_orders(id,company_id,service_module_key,client_id,client_site_id,estimate_id,status,
+    work_order_number,subtotal,tax_total,total_amount,accounting_trigger_status)
+    values(w,c,j->>'service',cl,site,e,'draft',j->>'ref',(j->>'subtotal')::numeric,(j->>'tax')::numeric,(j->>'total')::numeric,'not_required'); inserted:=inserted+1;
   end if;
-  if not exists(select 1 from public.work_orders where id=w and company_id=c and service_module_key=j->>'service' and client_id=cl and client_site_id=site and estimate_id=e and status='draft' and work_order_number=j->>'ref' and subtotal=(j->>'subtotal')::numeric and tax_total=(j->>'tax')::numeric and total_amount=(j->>'total')::numeric) then raise exception 'Work order conflict';end if;
+  if not exists(select 1 from public.work_orders where id=w and company_id=c and service_module_key=j->>'service' and client_id=cl and client_site_id=site and estimate_id=e and status='draft' and approval_status='draft' and completion_review_status='draft' and accounting_trigger_status='not_required'
+    and work_order_number=j->>'ref' and subtotal=(j->>'subtotal')::numeric and tax_total=(j->>'tax')::numeric and total_amount=(j->>'total')::numeric) then raise exception 'Work order conflict';end if;
   n:=0;
   for l in select value from jsonb_array_elements(j->'lines') loop
    n:=n+1; lid:=md5('line:'||(l->>'ref'))::uuid;
@@ -354,6 +364,22 @@ do $$begin
  update pilot_source set job=r.job from pilot_review r where pilot_source.job->>'ref'=r.ref;
  if pg_temp.import_pilot()<>8 then raise exception 'Pilot insert failed';end if;
  if pg_temp.import_pilot()<>0 then raise exception 'Draft replay failed';end if;
+ begin
+  update public.estimates set approval_status='approved' where id=md5('estimate:RL-DEMO-QUO-0010')::uuid;
+  perform pg_temp.import_pilot();raise exception 'Replay accepted estimates.approval_status drift';
+ exception when raise_exception then if sqlerrm<>'Estimate conflict' then raise;end if;end;
+ begin
+  update public.work_orders set approval_status='released' where id=md5('work:RL-DEMO-WO-0008')::uuid;
+  perform pg_temp.import_pilot();raise exception 'Replay accepted work_orders.approval_status drift';
+ exception when raise_exception then if sqlerrm<>'Work order conflict' then raise;end if;end;
+ begin
+  update public.work_orders set completion_review_status='ready_for_accounting' where id=md5('work:RL-DEMO-WO-0008')::uuid;
+  perform pg_temp.import_pilot();raise exception 'Replay accepted work_orders.completion_review_status drift';
+ exception when raise_exception then if sqlerrm<>'Work order conflict' then raise;end if;end;
+ begin
+  update public.work_orders set accounting_trigger_status='queued' where id=md5('work:RL-DEMO-WO-0008')::uuid;
+  perform pg_temp.import_pilot();raise exception 'Replay accepted work_orders.accounting_trigger_status drift';
+ exception when raise_exception then if sqlerrm<>'Work order conflict' then raise;end if;end;
  begin
   delete from public.work_order_lines where work_order_id=md5('work:RL-DEMO-WO-0008')::uuid;
   delete from public.work_orders where id=md5('work:RL-DEMO-WO-0008')::uuid;
