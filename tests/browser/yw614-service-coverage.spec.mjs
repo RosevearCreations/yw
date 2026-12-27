@@ -28,3 +28,21 @@ test('forged certification refused',async({page})=>{
  await expect(page.getByRole('status')).toContainText('HOLD');
  await expect(page.getByRole('table')).toHaveCount(0);
 });
+
+test('owner isolates evidence gaps and scrolls the table on a narrow screen',async({page})=>{
+ await page.setViewportSize({width:360,height:740});
+ await setup(page);
+ const only=page.getByLabel('Show only disabled services or missing records');
+ await only.check();
+ await expect(page.getByRole('row')).toHaveCount(3);
+ await expect(page.getByRole('listitem')).toHaveCount(2);
+ await expect(page.getByText('No records for Quality reviews.')).toBeVisible();
+ await expect(page.getByText(/2 of 7 services shown/)).toBeVisible();
+ await page.keyboard.press('Tab');
+ const region=page.getByRole('region',{name:'Service evidence counts'});
+ await expect(region).toBeFocused();
+ expect(await region.evaluate(n=>n.scrollWidth>n.clientWidth)).toBe(true);
+ await only.uncheck();
+ await expect(page.getByRole('row')).toHaveCount(8);
+ await expect(page.getByRole('status')).toContainText('0/7 certified');
+});
