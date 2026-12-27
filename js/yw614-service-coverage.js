@@ -25,7 +25,35 @@ function mount(host,{getClient,allowed,companyId}){
    }
    const table=el('table'),head=el('thead'),tr=el('tr');for(const title of ['Service','Coverage',...fields.map(f=>f[1])]){const th=el('th',title);th.scope='col';tr.append(th);}head.append(tr);table.append(head);const body=el('tbody');
    for(const key of Object.keys(services)){const row=d.services.find(x=>x.module_key===key),line=el('tr'),th=el('th',services[key]);th.scope='row';line.append(th,el('td',row.coverage_state==='disabled'?'Disabled — entitlement review required':row.coverage_state==='missing_evidence'?'Missing evidence':'Evidence present — review required'));for(const [k] of fields)line.append(el('td',row[k]));body.append(line);}
-   table.append(body);results.append(table);
+   table.append(body);
+   const region=el('div'),filter=el('input'),label=el('label'),summary=el('p'),gaps=el('ul');
+   region.setAttribute('role','region');region.setAttribute('aria-label','Service evidence counts');
+   region.tabIndex=0;region.style.overflowX='auto';region.style.maxWidth='100%';region.append(table);
+   filter.type='checkbox';label.append(filter,el('span','Show only disabled services or missing records'));
+   summary.setAttribute('aria-live','polite');
+   const rows=Object.keys(services).map((key,index)=>{
+    const row=d.services.find(x=>x.module_key===key);
+    const missing=fields.filter(([k])=>row[k]===0).map(([,name])=>name);
+    const blocked=!row.enabled||missing.length>0;
+    if(blocked){
+     const item=el('li');item.append(el('strong',services[key]));
+     if(!row.enabled)item.append(el('p','Disabled. Review service access before scheduling work.'));
+     if(missing.length)item.append(el('p','No records for '+missing.join(', ')+'.'));
+     gaps.append(item);
+    }
+    return {line:body.rows[index],blocked};
+   });
+   function apply(){
+    if(!current()){reset();return;}
+    let visible=0;
+    for(const {line,blocked} of rows){
+     line.hidden=filter.checked&&!blocked;
+     if(!line.hidden)visible++;
+    }
+    summary.textContent=visible+' of 7 services shown. '+gaps.children.length+' require access or evidence review.';
+   }
+   filter.addEventListener('change',apply);
+   results.append(label,summary,gaps,region);apply();
    const enabled=d.services.filter(x=>x.enabled).length,covered=d.services.filter(x=>x.coverage_state==='evidence_present_review_required').length;
    status.textContent=enabled+'/7 services enabled · '+covered+'/7 with recorded coverage · 0/7 certified by this review. Full operational acceptance requires execution and verification of complete journeys.';
   }catch(e){if(g===epoch){results.replaceChildren();status.textContent='HOLD · '+String(e.message||'Coverage unavailable');}}
