@@ -22,8 +22,12 @@ with company as (
 ), lines as (
  select payload->>'work_order_ref' as ref,count(*) as n,
  sum(case when payload->>'line_total_cad' ~ '^[0-9]{1,9}(\.[0-9]{1,2})?$' then (payload->>'line_total_cad')::numeric end) as subtotal,
+ coalesce(sum(case when payload->>'line_type'='extra' and payload->>'line_total_cad' ~ '^[0-9]{1,9}([.][0-9]{1,2})?$'
+  then (payload->>'line_total_cad')::numeric end),0) as extras,
+ jsonb_agg(jsonb_build_object('ref',fixture_id,'type',payload->>'line_type','quantity',payload->>'quantity',
+  'price',payload->>'unit_price_cad','total',payload->>'line_total_cad') order by fixture_id) as items,
  count(*) filter(where not (case
-  when provenance_ok and (not (payload ? 'currency') or payload->'currency'='"CAD"'::jsonb)
+  when provenance_ok and payload->>'line_type' in ('labour','equipment','material','extra') and (not (payload ? 'currency') or payload->'currency'='"CAD"'::jsonb)
    and payload->>'quantity' ~ '^[0-9]{1,9}(\.[0-9]{1,4})?$'
    and payload->>'unit_price_cad' ~ '^[0-9]{1,9}(\.[0-9]{1,2})?$'
    and payload->>'line_total_cad' ~ '^[0-9]{1,9}(\.[0-9]{1,2})?$'
@@ -35,6 +39,7 @@ with company as (
 ), resolved as (
  select w.fixture_id as work_ref,w.payload->>'property_ref' as property_ref,
   w.payload->>'service_key' as service_key,w.payload->>'status' as fixture_status,
+  w.payload->>'subtotal_cad' as subtotal,w.payload->>'tax_cad' as tax,w.payload->>'total_cad' as total,l.items,
   cl.id as client_id,cs.id as site_id,z.id as zone_id,
   w.payload->>'quotation_ref' as quotation_ref,w.payload->>'booking_ref' as booking_ref,w.payload->>'crew_ref' as crew_ref,
   coalesce(l.n,0) as line_count,
@@ -64,6 +69,7 @@ with company as (
   then (q.payload->>'subtotal_cad')::numeric+(w.payload->>'approved_extra_cad')::numeric=l.subtotal
    and round((q.payload->>'subtotal_cad')::numeric*0.13,2)=(q.payload->>'tax_cad')::numeric
    and (q.payload->>'subtotal_cad')::numeric+(q.payload->>'tax_cad')::numeric=(q.payload->>'total_cad')::numeric
+   and l.extras=(w.payload->>'approved_extra_cad')::numeric
    and round(l.subtotal*0.13,2)=(w.payload->>'tax_cad')::numeric
   else false end) as quote_ok,
   (l.n>0 and l.invalid=0 and case
@@ -119,16 +125,20 @@ with company as (
  coalesce(sum(line_count),0) as mapped_line_count
  from checked
 )
-select totals.*,
+, readiness as (select totals.*, case when source_jobs=300 and unique_jobs=300 and mapped_jobs=300 and mapped_line_count=933 and pilot_mapped_jobs=8
+  and (select count(*) from src where logical_table='work_order_lines')=933
+  and (select sum(line_count) from checked where property_ref='RL-P001')=24
+ then 'MAPPING_READY_FOR_ISOLATED_PILOT' else 'MAPPING_INCOMPLETE' end as mapping_state from totals)
+select readiness.*,
  (select count(*) from company) as company_count,
  (select count(*) from public.ywi_company_service_modules m join company c on c.id=m.company_id where m.enabled) as enabled_services,
  (select count(*) from public.work_orders w join company c on c.id=w.company_id) as canonical_jobs,
- case when source_jobs=300 and unique_jobs=300 and mapped_jobs=300 and mapped_line_count=933 and pilot_mapped_jobs=8
-  and (select count(*) from src where logical_table='work_order_lines')=933
-  and (select sum(line_count) from checked where property_ref='RL-P001')=24
- then 'MAPPING_READY_FOR_ISOLATED_PILOT' else 'MAPPING_INCOMPLETE' end as mapping_state,
+ case when mapping_state='MAPPING_READY_FOR_ISOLATED_PILOT' then
+ (select jsonb_agg(jsonb_build_object('ref',work_ref,'quote',quotation_ref,'booking',booking_ref,'service',service_key,
+ 'source_status',fixture_status,'subtotal',subtotal,'tax',tax,'total',total,'lines',items) order by work_ref)
+ from checked where property_ref='RL-P001' and mapping_ready) else '[]'::jsonb end as isolated_drafts,
  false as import_executed,false as field_release_authorized,false as financial_posting_authorized,
  coalesce((select jsonb_agg(jsonb_build_object('work_ref',work_ref,'client_id',client_id,'site_id',site_id,'zone_id',zone_id,
  'quotation_ref',quotation_ref,'booking_ref',booking_ref,'crew_ref',crew_ref,'line_count',line_count,'service_key',service_key,
  'source_status',fixture_status) order by work_ref) from checked where property_ref='RL-P001' and mapping_ready),'[]'::jsonb) as pilot_plan
-from totals;
+from readiness;
