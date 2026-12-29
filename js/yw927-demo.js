@@ -1,0 +1,77 @@
+(()=>{'use strict';
+const C='03bcf48e-a4f5-4427-9aba-b0f91f39b16b';
+function mount(host,{getClient,companyId,allowed}){
+ const el=(tag,title)=>{const e=document.createElement(tag);if(title)e.textContent=title;return e};
+ const button=(title,fn)=>{const e=el('button',title);e.type='button';e.onclick=fn;return e};
+ const label=s=>s.replaceAll('_',' ').replace(/^./,x=>x.toUpperCase());
+ const kind=el('select'),svc=el('select'),query=el('input'),controls=el('fieldset'),rows=el('div'),status=el('p');
+ for(const [e,name] of [[kind,'Demo records'],[svc,'Demo service'],[query,'Search demo records']])e.setAttribute('aria-label',name);
+ query.type='search';query.maxLength=100;query.placeholder='Reference, name or status';
+ status.setAttribute('role','status');
+ let epoch=0,page=0;
+ const prev=button('Previous',()=>run(page-1)),next=button('Next',()=>run(page+1));
+ const open=button('Open demonstration records',()=>run(0,true));
+ controls.append(el('legend','Browse simulation'),kind,svc,query,button('Search',()=>run(0)),prev,next);
+ kind.onchange=()=>{svc.value=query.value='';run(0)};
+ svc.onchange=()=>run(0);
+ query.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();run(0)}};
+ host.replaceChildren(el('h3','Rosevear Landscaping demonstration'),el('p','Private simulation · no dispatch, delivery or real payments. Service filters match direct service tags. Live service settings are separate.'),open,controls,status,rows);
+ host.style.overflowWrap='anywhere';controls.style.minWidth='0';kind.style.maxWidth='100%';
+ function reset(){epoch++;controls.hidden=true;open.disabled=false;rows.replaceChildren();kind.replaceChildren();svc.replaceChildren();query.value=status.textContent='';}
+ const active=g=>g===epoch&&companyId()===C&&allowed()&&host.isConnected;
+ async function run(index,init=false,settle=null){
+  if(init)reset();
+  const g=++epoch;
+  if(!active(g)){reset();return;}
+  controls.disabled=open.disabled=true;rows.replaceChildren();status.textContent='Loading simulation…';
+  const sb=getClient();
+  async function call(args){
+   const {data:d,error}=await sb.rpc('ywi_927_demo',{p_company:C,...args});
+   if(!active(g)||error||d?.company!==C||d.simulation!==true||d.posting!==false)throw Error();
+   return d;
+  }
+  try{
+   if(init){
+    const d=await call({});
+    for(const [k,n] of d.kinds)kind.append(new Option(label(k)+' ('+n+')',k));
+    kind.value='work_orders';svc.append(new Option('All services',''));
+    for(const k of d.services)svc.append(new Option(label(k),k));
+    controls.hidden=false;
+   }
+   const d=await call({p_kind:kind.value,p_query:query.value.trim(),p_service:svc.value,p_page:index,p_settle:settle});
+   if(!active(g))return;
+   page=index;prev.disabled=!page;next.disabled=(page+1)*20>=d.count;
+   status.textContent=d.count+' matching records · page '+(page+1)+' · simulation only';
+   for(const x of d.rows){
+    const item=el('details'),b=x.data;
+    item.append(el('summary',[x.ref,b.asset_name||b.display_name||b.description||b.service_key,b.status,b.total_cad||b.gross_total_cad].filter(Boolean).join(' · ')));
+    const dl=el('dl');
+    for(const [k,v] of Object.entries(b)){
+     if(v==null||['object_path','fixture_id','synthetic'].includes(k))continue;
+     dl.append(el('dt',label(k)),el('dd',typeof v==='object'?JSON.stringify(v):String(v)));
+    }
+    item.append(dl);
+    for(const k of x.related||[])item.append(button('View '+label(k),()=>{kind.value=k;svc.value='';query.value=x.ref;run(0)}));
+    if(kind.value==='images'&&b.object_path)item.append(button('View photo',async e=>{
+     const btn=e.currentTarget;btn.disabled=true;
+     try{const r=await sb.storage.from('yw610-rosevear-demo').createSignedUrl(b.object_path,120);
+      if(!active(g)||!item.isConnected)return;
+      const img=el('img');img.src=r.data.signedUrl;img.alt=b.caption||x.ref;img.style.maxWidth='100%';btn.replaceWith(img);
+     }catch{btn.textContent='Photo unavailable';}
+    }));
+    if(kind.value==='invoices'){
+     const due=Math.round(100*Number(b.balance_cad))-Math.round(100*Number(b.disputed_cad));
+     if(x.paid)item.append(el('p','Simulated payment recorded · '+(x.paid/100).toFixed(2)+' CAD · original balance preserved'));
+     else if(due>0)item.append(button('Simulate payment of '+(due/100).toFixed(2)+' CAD',()=>{
+      if(active(g)&&item.isConnected&&window.confirm('Record a simulation only for '+x.ref+'? No charge will be made.'))run(page,false,x.ref);
+     }));
+    }
+    rows.append(item);
+   }
+  }catch{if(g===epoch){reset();status.textContent='Unable to load simulation. Verify the company owner session and two-factor sign-in.';}}
+  finally{if(g===epoch){if(!active(g))reset();else controls.disabled=open.disabled=false;}}
+ }
+ reset();return {reset};
+}
+window.YW927Demo={mount};
+})();
