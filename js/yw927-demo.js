@@ -51,6 +51,8 @@ function mount(host,{getClient,companyId,allowed}){
      dl.append(el('dt',label(k)),el('dd',typeof v==='object'?JSON.stringify(v):String(v)));
     }
     item.append(dl);
+    const photo=b.synthetic_photo_reference||b.photo_reference||b.reference_photo_id||b.photo_ref;
+    if(photo)item.append(button('Find linked photo',()=>{kind.value='images';svc.value='';query.value=photo;run(0)}));
     for(const k of x.related||[])item.append(button('View '+label(k),()=>{kind.value=k;svc.value='';query.value=x.ref;run(0)}));
     if(kind.value==='images'&&b.object_path)item.append(button('View photo',async e=>{
      const btn=e.currentTarget;btn.disabled=true;
@@ -68,7 +70,7 @@ function mount(host,{getClient,companyId,allowed}){
     }
     rows.append(item);
    }
-  }catch{if(g===epoch){reset();status.textContent='Unable to load simulation. Verify the company owner session and two-factor sign-in.';}}
+  }catch{if(g===epoch){reset();status.textContent='Unable to load simulation. As company owner, open Management → Photo import → Set up or verify two-factor authentication. Verify your code, then return to Demonstration records. No folder or import is needed.';}}
   finally{if(g===epoch){if(!active(g))reset();else controls.disabled=open.disabled=false;}}
  }
  reset();return {reset};
