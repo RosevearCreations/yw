@@ -1,0 +1,1025 @@
+{
+  "scope": "Isolated simulation model only. Signed-in app acceptance outstanding.",
+  "cases": [
+    {
+      "id": "RL-BILL-V2-CON-001-HOLD",
+      "category": "billing_acceptance_cases",
+      "test": "deferred or cancelled milestone",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-001-OK",
+      "category": "billing_acceptance_cases",
+      "test": "balanced allocation",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-001-OVER",
+      "category": "billing_acceptance_cases",
+      "test": "allocation exceeds contract",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-001-REPLAY",
+      "category": "billing_acceptance_cases",
+      "test": "duplicate billing event",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-001-UNAPPROVED",
+      "category": "billing_acceptance_cases",
+      "test": "unapproved work",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-002-HOLD",
+      "category": "billing_acceptance_cases",
+      "test": "deferred or cancelled milestone",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-002-OK",
+      "category": "billing_acceptance_cases",
+      "test": "balanced allocation",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-002-OVER",
+      "category": "billing_acceptance_cases",
+      "test": "allocation exceeds contract",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-002-REPLAY",
+      "category": "billing_acceptance_cases",
+      "test": "duplicate billing event",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-002-UNAPPROVED",
+      "category": "billing_acceptance_cases",
+      "test": "unapproved work",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-003-HOLD",
+      "category": "billing_acceptance_cases",
+      "test": "deferred or cancelled milestone",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-003-OK",
+      "category": "billing_acceptance_cases",
+      "test": "balanced allocation",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-003-OVER",
+      "category": "billing_acceptance_cases",
+      "test": "allocation exceeds contract",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-003-REPLAY",
+      "category": "billing_acceptance_cases",
+      "test": "duplicate billing event",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-003-UNAPPROVED",
+      "category": "billing_acceptance_cases",
+      "test": "unapproved work",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-004-HOLD",
+      "category": "billing_acceptance_cases",
+      "test": "deferred or cancelled milestone",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-004-OK",
+      "category": "billing_acceptance_cases",
+      "test": "balanced allocation",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-004-OVER",
+      "category": "billing_acceptance_cases",
+      "test": "allocation exceeds contract",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-004-REPLAY",
+      "category": "billing_acceptance_cases",
+      "test": "duplicate billing event",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-004-UNAPPROVED",
+      "category": "billing_acceptance_cases",
+      "test": "unapproved work",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-005-HOLD",
+      "category": "billing_acceptance_cases",
+      "test": "deferred or cancelled milestone",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-005-OK",
+      "category": "billing_acceptance_cases",
+      "test": "balanced allocation",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-005-OVER",
+      "category": "billing_acceptance_cases",
+      "test": "allocation exceeds contract",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-005-REPLAY",
+      "category": "billing_acceptance_cases",
+      "test": "duplicate billing event",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-005-UNAPPROVED",
+      "category": "billing_acceptance_cases",
+      "test": "unapproved work",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-006-HOLD",
+      "category": "billing_acceptance_cases",
+      "test": "deferred or cancelled milestone",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-006-OK",
+      "category": "billing_acceptance_cases",
+      "test": "balanced allocation",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-006-OVER",
+      "category": "billing_acceptance_cases",
+      "test": "allocation exceeds contract",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-006-REPLAY",
+      "category": "billing_acceptance_cases",
+      "test": "duplicate billing event",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-006-UNAPPROVED",
+      "category": "billing_acceptance_cases",
+      "test": "unapproved work",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-007-HOLD",
+      "category": "billing_acceptance_cases",
+      "test": "deferred or cancelled milestone",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-007-OK",
+      "category": "billing_acceptance_cases",
+      "test": "balanced allocation",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-007-OVER",
+      "category": "billing_acceptance_cases",
+      "test": "allocation exceeds contract",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-007-REPLAY",
+      "category": "billing_acceptance_cases",
+      "test": "duplicate billing event",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-CON-007-UNAPPROVED",
+      "category": "billing_acceptance_cases",
+      "test": "unapproved work",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-TEST-001",
+      "category": "billing_acceptance_cases",
+      "test": "partial deposit",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-TEST-002",
+      "category": "billing_acceptance_cases",
+      "test": "refund after settlement",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-TEST-003",
+      "category": "billing_acceptance_cases",
+      "test": "renewal",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-TEST-004",
+      "category": "billing_acceptance_cases",
+      "test": "duplicate milestone date",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-TEST-005",
+      "category": "billing_acceptance_cases",
+      "test": "foreign tenant",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-BILL-V2-TEST-006",
+      "category": "billing_acceptance_cases",
+      "test": "tax rounding",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-001",
+      "category": "acceptance_cases",
+      "test": "End-to-end completed service",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-002",
+      "category": "acceptance_cases",
+      "test": "Cancel booking without creating job",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-003",
+      "category": "acceptance_cases",
+      "test": "Prevent duplicate booking",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-004",
+      "category": "acceptance_cases",
+      "test": "Crew scheduling conflict",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-005",
+      "category": "acceptance_cases",
+      "test": "Expired qualification",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-006",
+      "category": "acceptance_cases",
+      "test": "Locked equipment",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-007",
+      "category": "acceptance_cases",
+      "test": "Equipment recovery",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-008",
+      "category": "acceptance_cases",
+      "test": "Missing photo evidence",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-009",
+      "category": "acceptance_cases",
+      "test": "Disabled service entitlement",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-010",
+      "category": "acceptance_cases",
+      "test": "Foreign-company record access",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-011",
+      "category": "acceptance_cases",
+      "test": "End-to-end completed service",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-012",
+      "category": "acceptance_cases",
+      "test": "Cancel booking without creating job",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-013",
+      "category": "acceptance_cases",
+      "test": "Prevent duplicate booking",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-014",
+      "category": "acceptance_cases",
+      "test": "Crew scheduling conflict",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-015",
+      "category": "acceptance_cases",
+      "test": "Expired qualification",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-016",
+      "category": "acceptance_cases",
+      "test": "Locked equipment",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-017",
+      "category": "acceptance_cases",
+      "test": "Equipment recovery",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-018",
+      "category": "acceptance_cases",
+      "test": "Missing photo evidence",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-019",
+      "category": "acceptance_cases",
+      "test": "Disabled service entitlement",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-020",
+      "category": "acceptance_cases",
+      "test": "Foreign-company record access",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-021",
+      "category": "acceptance_cases",
+      "test": "End-to-end completed service",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-022",
+      "category": "acceptance_cases",
+      "test": "Cancel booking without creating job",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-023",
+      "category": "acceptance_cases",
+      "test": "Prevent duplicate booking",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-024",
+      "category": "acceptance_cases",
+      "test": "Crew scheduling conflict",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-025",
+      "category": "acceptance_cases",
+      "test": "Expired qualification",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-026",
+      "category": "acceptance_cases",
+      "test": "Locked equipment",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-027",
+      "category": "acceptance_cases",
+      "test": "Equipment recovery",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-028",
+      "category": "acceptance_cases",
+      "test": "Missing photo evidence",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-029",
+      "category": "acceptance_cases",
+      "test": "Disabled service entitlement",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-030",
+      "category": "acceptance_cases",
+      "test": "Foreign-company record access",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-031",
+      "category": "acceptance_cases",
+      "test": "End-to-end completed service",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-032",
+      "category": "acceptance_cases",
+      "test": "Cancel booking without creating job",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-033",
+      "category": "acceptance_cases",
+      "test": "Prevent duplicate booking",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-034",
+      "category": "acceptance_cases",
+      "test": "Crew scheduling conflict",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-035",
+      "category": "acceptance_cases",
+      "test": "Expired qualification",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-036",
+      "category": "acceptance_cases",
+      "test": "Locked equipment",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-037",
+      "category": "acceptance_cases",
+      "test": "Equipment recovery",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-038",
+      "category": "acceptance_cases",
+      "test": "Missing photo evidence",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-039",
+      "category": "acceptance_cases",
+      "test": "Disabled service entitlement",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-040",
+      "category": "acceptance_cases",
+      "test": "Foreign-company record access",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-041",
+      "category": "acceptance_cases",
+      "test": "End-to-end completed service",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-042",
+      "category": "acceptance_cases",
+      "test": "Cancel booking without creating job",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-043",
+      "category": "acceptance_cases",
+      "test": "Prevent duplicate booking",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-044",
+      "category": "acceptance_cases",
+      "test": "Crew scheduling conflict",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-045",
+      "category": "acceptance_cases",
+      "test": "Expired qualification",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-046",
+      "category": "acceptance_cases",
+      "test": "Locked equipment",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-047",
+      "category": "acceptance_cases",
+      "test": "Equipment recovery",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-048",
+      "category": "acceptance_cases",
+      "test": "Missing photo evidence",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-049",
+      "category": "acceptance_cases",
+      "test": "Disabled service entitlement",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-050",
+      "category": "acceptance_cases",
+      "test": "Foreign-company record access",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-051",
+      "category": "acceptance_cases",
+      "test": "End-to-end completed service",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-052",
+      "category": "acceptance_cases",
+      "test": "Cancel booking without creating job",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-053",
+      "category": "acceptance_cases",
+      "test": "Prevent duplicate booking",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-054",
+      "category": "acceptance_cases",
+      "test": "Crew scheduling conflict",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-055",
+      "category": "acceptance_cases",
+      "test": "Expired qualification",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-056",
+      "category": "acceptance_cases",
+      "test": "Locked equipment",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-057",
+      "category": "acceptance_cases",
+      "test": "Equipment recovery",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-058",
+      "category": "acceptance_cases",
+      "test": "Missing photo evidence",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-059",
+      "category": "acceptance_cases",
+      "test": "Disabled service entitlement",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-060",
+      "category": "acceptance_cases",
+      "test": "Foreign-company record access",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-061",
+      "category": "acceptance_cases",
+      "test": "End-to-end completed service",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-062",
+      "category": "acceptance_cases",
+      "test": "Cancel booking without creating job",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-063",
+      "category": "acceptance_cases",
+      "test": "Prevent duplicate booking",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-064",
+      "category": "acceptance_cases",
+      "test": "Crew scheduling conflict",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-065",
+      "category": "acceptance_cases",
+      "test": "Expired qualification",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-066",
+      "category": "acceptance_cases",
+      "test": "Locked equipment",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-067",
+      "category": "acceptance_cases",
+      "test": "Equipment recovery",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-068",
+      "category": "acceptance_cases",
+      "test": "Missing photo evidence",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-069",
+      "category": "acceptance_cases",
+      "test": "Disabled service entitlement",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-070",
+      "category": "acceptance_cases",
+      "test": "Foreign-company record access",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-071",
+      "category": "acceptance_cases",
+      "test": "Compare supplier quotations",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-072",
+      "category": "acceptance_cases",
+      "test": "Expired quotation",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-073",
+      "category": "acceptance_cases",
+      "test": "Split receipt",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-074",
+      "category": "acceptance_cases",
+      "test": "Excess receipt",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-075",
+      "category": "acceptance_cases",
+      "test": "Duplicate material receipt",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-076",
+      "category": "acceptance_cases",
+      "test": "Negative stock",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-077",
+      "category": "acceptance_cases",
+      "test": "Cycle count",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-078",
+      "category": "acceptance_cases",
+      "test": "Invoice reconciliation",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-079",
+      "category": "acceptance_cases",
+      "test": "Duplicate payment",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-080",
+      "category": "acceptance_cases",
+      "test": "Failed payment",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-081",
+      "category": "acceptance_cases",
+      "test": "Refund after credit",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-082",
+      "category": "acceptance_cases",
+      "test": "Disputed invoice",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-083",
+      "category": "acceptance_cases",
+      "test": "Rework workflow",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-084",
+      "category": "acceptance_cases",
+      "test": "No-work zone",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-085",
+      "category": "acceptance_cases",
+      "test": "Owner role separation",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-086",
+      "category": "acceptance_cases",
+      "test": "Import replay",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-087",
+      "category": "acceptance_cases",
+      "test": "No external messages",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-088",
+      "category": "acceptance_cases",
+      "test": "No live payments",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RL-TC-089",
+      "category": "acceptance_cases",
+      "test": "Synthetic near miss",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-001",
+      "category": "financial_acceptance_cases",
+      "test": "duplicate invoice",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-002",
+      "category": "financial_acceptance_cases",
+      "test": "duplicate payment",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-003",
+      "category": "financial_acceptance_cases",
+      "test": "failed payment",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-004",
+      "category": "financial_acceptance_cases",
+      "test": "full refund",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-005",
+      "category": "financial_acceptance_cases",
+      "test": "over-refund",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-006",
+      "category": "financial_acceptance_cases",
+      "test": "partial payment",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-007",
+      "category": "financial_acceptance_cases",
+      "test": "unapplied deposit",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-008",
+      "category": "financial_acceptance_cases",
+      "test": "deposit application",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-009",
+      "category": "financial_acceptance_cases",
+      "test": "cancel deposit refund",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-010",
+      "category": "financial_acceptance_cases",
+      "test": "chargeback",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-011",
+      "category": "financial_acceptance_cases",
+      "test": "chargeback reversal",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-012",
+      "category": "financial_acceptance_cases",
+      "test": "payment overage",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-013",
+      "category": "financial_acceptance_cases",
+      "test": "writeoff",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-014",
+      "category": "financial_acceptance_cases",
+      "test": "invoice dispute",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-015",
+      "category": "financial_acceptance_cases",
+      "test": "invoice void",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-016",
+      "category": "financial_acceptance_cases",
+      "test": "credit note rounding",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-017",
+      "category": "financial_acceptance_cases",
+      "test": "sales tax report",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-018",
+      "category": "financial_acceptance_cases",
+      "test": "supplier invoice replay",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-019",
+      "category": "financial_acceptance_cases",
+      "test": "partial vendor payment",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-020",
+      "category": "financial_acceptance_cases",
+      "test": "supplier credit",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-021",
+      "category": "financial_acceptance_cases",
+      "test": "supplier return",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-022",
+      "category": "financial_acceptance_cases",
+      "test": "over-receipt",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-023",
+      "category": "financial_acceptance_cases",
+      "test": "bank reconciliation",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-024",
+      "category": "financial_acceptance_cases",
+      "test": "unmatched bank line",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-025",
+      "category": "financial_acceptance_cases",
+      "test": "locked period",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-026",
+      "category": "financial_acceptance_cases",
+      "test": "unbalanced journal",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-027",
+      "category": "financial_acceptance_cases",
+      "test": "foreign tenant",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-028",
+      "category": "financial_acceptance_cases",
+      "test": "real provider",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-029",
+      "category": "financial_acceptance_cases",
+      "test": "price revision",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-030",
+      "category": "financial_acceptance_cases",
+      "test": "unknown measurement",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-031",
+      "category": "financial_acceptance_cases",
+      "test": "expired quote",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-032",
+      "category": "financial_acceptance_cases",
+      "test": "fee waiver",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-033",
+      "category": "financial_acceptance_cases",
+      "test": "discount",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-034",
+      "category": "financial_acceptance_cases",
+      "test": "payroll fixture",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-035",
+      "category": "financial_acceptance_cases",
+      "test": "depreciation",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-036",
+      "category": "financial_acceptance_cases",
+      "test": "negative stock",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-037",
+      "category": "financial_acceptance_cases",
+      "test": "financial close",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-038",
+      "category": "financial_acceptance_cases",
+      "test": "service coverage",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-039",
+      "category": "financial_acceptance_cases",
+      "test": "non-deliverable address",
+      "simulation": "PASS"
+    },
+    {
+      "id": "RLC-TEST-040",
+      "category": "financial_acceptance_cases",
+      "test": "owner role",
+      "simulation": "PASS"
+    }
+  ]
+}
