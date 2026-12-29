@@ -51,6 +51,42 @@ function mount(host,{getClient,companyId,allowed}){
      dl.append(el('dt',label(k)),el('dd',typeof v==='object'?JSON.stringify(v):String(v)));
     }
     item.append(dl);
+    const visit=(k,ref)=>{if(!active(g)||!item.isConnected)return;kind.value=k;svc.value='';query.value=ref;run(0)};
+    for(const [field,k] of Object.entries({booking_ref:'bookings',quotation_ref:'quotations',work_order_ref:'work_orders',invoice_ref:'invoices',crew_ref:'crews',material_ref:'materials',supplier_ref:'suppliers',equipment_ref:'equipment_inventory',property_ref:'property_references'})){
+     if(b[field])item.append(button('Find '+b[field],()=>visit(k,b[field])));
+    }
+    const job=kind.value==='work_orders'?x.ref:kind.value==='invoices'?b.work_order_ref:null;
+    if(job){
+     const review=el('section'),result=el('div');
+     result.setAttribute('aria-live','polite');
+     const inspect=button('Review draft and balance',()=>reviewDraft(false));
+     review.append(inspect,result);item.append(review);
+     async function reviewDraft(save){
+      if(!active(g)||!item.isConnected||inspect.disabled)return;
+      inspect.disabled=true;result.replaceChildren(el('p','Checking approved work…'));
+      try{
+       const {data,error}=await sb.rpc('ywi_927_draft',{p_company:C,p_job:job,p_save:save});
+       if(!active(g)||!item.isConnected)return;
+       if(error||data?.company!==C||data.simulation!==true||data.posting!==false)throw Error();
+       const d=data.draft;
+       if(d?.hold){result.replaceChildren(el('p','On hold · '+d.hold));return;}
+       if(d?.job!==job||!Array.isArray(d.lines)||!d.lines.length)throw Error();
+       const cad=v=>{if(!Number.isFinite(Number(v))||v==null)throw Error();return Number(v).toFixed(2)+' CAD'};
+       const panel=el('div'),list=el('ul');
+       panel.append(el('h4',(d.saved?'Saved simulation draft':'Draft preview')+' · '+d.invoice),
+        el('p',[d.customer,d.property,d.zone,d.booking,d.quote,d.job].join(' · ')));
+       for(const line of d.lines)list.append(el('li',line.description+' · '+line.quantity+' × '+cad(line.unit_price_cad)+' = '+cad(line.line_total_cad)));
+       panel.append(list,el('p','Subtotal '+cad(d.subtotal)+' including approved extras '+cad(d.extras)+' · Tax '+cad(d.tax)+' · Total '+cad(d.gross)),
+        el('p','Credits '+cad(d.credit)+' · Previously paid '+cad(d.paid)+' · Original balance '+cad(d.balance)),
+        el('p','Disputed '+cad(d.held)+' · Simulated payment '+cad(d.simulated)+' · Available for simulation '+cad(d.collectible)),
+        el('p','Simulation only. No invoice delivery, reminders, charges or ledger entries.'));
+       if(d.held>0)panel.append(button('Review dispute',()=>visit('invoice_disputes',d.invoice)));
+       if(!d.saved)panel.append(button('Save simulation draft',()=>reviewDraft(true)));
+       result.replaceChildren(panel);
+      }catch{if(active(g)&&item.isConnected)result.replaceChildren(el('p','Draft unavailable. Reopen the review to check saved status.'));}
+      finally{inspect.disabled=false;}
+     }
+    }
     const photo=b.synthetic_photo_reference||b.photo_reference||b.reference_photo_id||b.photo_ref;
     if(photo)item.append(button('Find linked photo',()=>{kind.value='images';svc.value='';query.value=photo;run(0)}));
     for(const k of x.related||[])item.append(button('View '+label(k),()=>{kind.value=k;svc.value='';query.value=x.ref;run(0)}));
