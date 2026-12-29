@@ -46,3 +46,35 @@ test('owner isolates evidence gaps and scrolls the table on a narrow screen',asy
  await expect(page.getByRole('row')).toHaveCount(8);
  await expect(page.getByRole('status')).toContainText('0/7 certified');
 });
+
+test('isolated demo navigation, settlement and company change',async({page})=>{
+ await page.setContent('<section id="host"></section>');
+ await page.addScriptTag({content:fs.readFileSync('js/yw927-demo.js','utf8')});
+ await page.evaluate(()=>{
+  const c='03bcf48e-a4f5-4427-9aba-b0f91f39b16b';
+  window.demoCalls=[];window.demoCompany=c;
+  const sb={rpc:async(name,p)=>{
+   window.demoCalls.push([name,p]);
+   if(name!=='ywi_927_demo'||p.p_company!==c)throw Error('Unexpected request');
+   const base={company:c,simulation:true,posting:false};
+   if(!p.p_kind)return {data:{...base,kinds:[['work_orders',1],['invoices',1]],services:['landscape']}};
+   if(p.p_kind==='work_orders')return {data:{...base,count:1,rows:[{ref:'JOB-1',data:{status:'draft'},related:['invoices']}]}};
+   return {data:{...base,count:1,rows:[{ref:'INV-1',data:{balance_cad:'45.00',disputed_cad:'10.00'},paid:p.p_settle?3500:null}]}};
+  }};
+  window.YW927Demo.mount(document.querySelector('#host'),{allowed:()=>true,companyId:()=>window.demoCompany,getClient:()=>sb});
+ });
+ await page.getByText('Open demonstration records').click();
+ await page.locator('summary').click();
+ await page.getByText('View Invoices').click();
+ await expect(page.getByRole('searchbox')).toHaveValue('JOB-1');
+ await page.locator('summary').click();
+ page.once('dialog',d=>d.accept());
+ await page.getByText('Simulate payment of 35.00 CAD').click();
+ await page.locator('summary').click();
+ await expect(page.getByText(/Simulated payment recorded/)).toBeVisible();
+ expect(await page.evaluate(()=>window.demoCalls.filter(([,p])=>p.p_settle==='INV-1').length)).toBe(1);
+ await page.evaluate(()=>window.demoCompany='another');
+ await page.getByText('Open demonstration records').click();
+ await expect(page.locator('summary')).toHaveCount(0);
+ expect(await page.evaluate(()=>window.demoCalls.length)).toBe(4);
+});
