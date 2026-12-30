@@ -1,6 +1,6 @@
 (()=>{'use strict';
 const C='03bcf48e-a4f5-4427-9aba-b0f91f39b16b';
-function trialContract(c,rows,allowed){
+function trialContract(c,rows,allowed,saved){
  const check=(ok,msg)=>{if(!ok)throw Error(msg)};
  const day=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\d$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
  const money=x=>Number.isSafeInteger(x)&&x>0&&x<=1e10;
@@ -23,6 +23,15 @@ function trialContract(c,rows,allowed){
   check(total===c.contract_subtotal_cents,'Allocation mismatch');
  }
  let status='active',term=null;
+ if(saved){
+  check(saved.rows.length===items.size,'Schedule changed');
+  dates.clear();
+  for(const r of saved.rows){
+   check(items.get(r.id)?.gross===r.gross&&day(r.date)&&!dates.has(r.date),'Schedule changed');
+   dates.add(r.date);items.set(r.id,{...r});
+  }
+  status=saved.status;term=saved.term;
+ }
  const read=()=>{guard();return {status,term:term&&{...term},rows:Array.from(items.values(),r=>({...r}))}};
  function act(action,id,arg){
   guard();
@@ -178,7 +187,7 @@ function mount(host,{getClient,companyId,allowed}){
      notice.setAttribute('role','status');
      const valid=()=>active(g)&&item.isConnected;
      const field=(name,type='date')=>{const v=el('input');v.type=type;v.setAttribute('aria-label',name);v.placeholder=name;return v};
-     const start=button(employee?'Check qualifications':'Start contract trial',async()=>{
+     const start=button(employee?'Check qualifications':'Open saved contract trial',async()=>{
       if(!valid())return;
       start.disabled=true;out.replaceChildren();notice.textContent='Loading…';
       try{
@@ -199,16 +208,43 @@ function mount(host,{getClient,companyId,allowed}){
         };
         on.onchange=show;out.append(el('span','Review date '),on,report);show();return;
        }
-       const trial=trialContract(b,records,valid),cad=n=>(n/100).toFixed(2)+' CAD';
+       let saved,busy=false;
+       const cad=n=>(n/100).toFixed(2)+' CAD';
        const amount=v=>{if(!/^\d{1,8}(\.\d{1,2})?$/.test(v.value))throw Error('Enter CAD with up to two decimal places');return Math.round(Number(v.value)*100)};
-       const action=(title,key,id,args)=>button(title,()=>{
+       const sync=async command=>{
+        const {data,error}=await sb.rpc('ywi_927_contract',{p_company:C,p_contract:x.ref,p_expected:saved?.revision??null,p_command:command??null});
         if(!valid())return;
-        try{draw(trial.act(key,id,args?.()));notice.textContent=title+' · simulation only'}
-        catch(e){notice.textContent=e.message}
+        if(error||data?.company!==C||data.simulation!==true||data.posting!==false||data.contract!==x.ref||!Number.isInteger(data.revision))throw Error('Reopen to verify the latest revision.');
+        const state=trialContract(b,records,valid,data.state).read();
+        saved=data;draw(state);
+       };
+       const action=(title,key,id,args)=>button(title,async()=>{
+        if(!valid()||busy)return;
+        let arg;
+        try{
+         arg=args?.();
+         if(key!=='reset')trialContract(b,records,valid,saved.state).act(key,id,arg);
+         else if(!window.confirm('Start over for this demonstration agreement? Saved history will remain.'))return;
+        }catch(e){notice.textContent=e.message;return}
+        busy=true;start.disabled=true;notice.textContent='Saving trial…';
+        try{
+         await sync({action:key,...(id?{id}:{}),...(arg?{arg}:{})});
+         if(valid())notice.textContent='Trial saved · revision '+saved.revision;
+        }catch{
+         if(valid()){out.replaceChildren();notice.textContent='The agreement may have changed. Reopen to check the saved revision before retrying.'}
+        }finally{busy=false;start.disabled=false}
        });
        function draw(state){
-        out.replaceChildren(el('h4','Contract trial · '+state.status),el('p','Temporary simulation. Restarting or leaving clears changes. No real approvals, invoices, payments or messages.'));
-        start.textContent='Restart contract trial';
+        out.replaceChildren(el('h4','Saved contract trial · '+state.status+' · revision '+saved.revision),el('p','Private simulation. Actions save automatically. No customer approval, real invoice, payment or message.'));
+        start.textContent='Reload saved trial';
+        const issued=state.rows.filter(row=>row.invoice);
+        const sum=key=>issued.reduce((n,row)=>n+row[key],0);
+        if(issued.length)out.append(el('p','Issued '+cad(sum('gross'))+' · Deposits '+cad(sum('applied'))+' · Refunds '+cad(sum('refunded'))+' · Outstanding '+cad(sum('gross')-sum('applied')+sum('refunded'))));
+        if(saved.history.length){
+         const log=el('details');log.append(el('summary','Recent trial history (up to 20 actions)'));
+         for(const entry of saved.history)log.append(el('p',[entry.revision,new Date(entry.at).toLocaleString(),entry.action,entry.id,entry.amount?cad(entry.amount):''].filter(Boolean).join(' · ')));
+         out.append(log,action('Restart trial and keep history','reset'));
+        }
         if(state.status==='active'){
          if(state.term)out.append(el('p','Trial renewal '+state.term.start+' to '+state.term.end));
          else{
@@ -239,7 +275,7 @@ function mount(host,{getClient,companyId,allowed}){
          out.append(box);
         }
        }
-       draw(trial.read());
+       await sync();
       }catch{if(valid())notice.textContent='Review unavailable. Check the owner session and source records.'}
       finally{start.disabled=false}
      });
