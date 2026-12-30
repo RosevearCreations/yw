@@ -98,15 +98,17 @@ function mount(host,{getClient,companyId,allowed}){
  query.type='search';query.maxLength=100;query.placeholder='Reference, name or status';
  status.setAttribute('role','status');
  let epoch=0,page=0;
+ const trail=[];
+ const back=button('Back to previous results',()=>{const last=trail.pop();if(!last)return;kind.value=last.kind;svc.value=last.service;query.value=last.query;run(last.page)});
  const prev=button('Previous',()=>run(page-1)),next=button('Next',()=>run(page+1));
  const open=button('Open demonstration records',()=>run(0,true));
- controls.append(el('legend','Browse simulation'),kind,svc,query,button('Search',()=>run(0)),prev,next);
+ controls.append(el('legend','Browse simulation'),back,kind,svc,query,button('Search',()=>run(0)),prev,next);
  kind.onchange=()=>{svc.value=query.value='';run(0)};
  svc.onchange=()=>run(0);
  query.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();run(0)}};
  host.replaceChildren(el('h3','Rosevear Landscaping demonstration'),el('p','Private simulation · no dispatch, delivery or real payments. Service filters match direct service tags. Live service settings are separate.'),open,controls,status,rows);
  host.style.overflowWrap='anywhere';controls.style.minWidth='0';kind.style.maxWidth='100%';
- function reset(){epoch++;controls.hidden=true;open.disabled=false;rows.replaceChildren();kind.replaceChildren();svc.replaceChildren();query.value=status.textContent='';}
+ function reset(){trail.length=0;back.hidden=true;epoch++;controls.hidden=true;open.disabled=false;rows.replaceChildren();kind.replaceChildren();svc.replaceChildren();query.value=status.textContent='';}
  const active=g=>g===epoch&&companyId()===C&&allowed()&&host.isConnected;
  async function run(index,init=false,settle=null){
   if(init)reset();
@@ -129,7 +131,7 @@ function mount(host,{getClient,companyId,allowed}){
    }
    const d=await call({p_kind:kind.value,p_query:query.value.trim(),p_service:svc.value,p_page:index,p_settle:settle});
    if(!active(g))return;
-   page=index;prev.disabled=!page;next.disabled=(page+1)*20>=d.count;
+   back.hidden=!trail.length;page=index;prev.disabled=!page;next.disabled=(page+1)*20>=d.count;
    status.textContent=d.count+' matching records · page '+(page+1)+' · simulation only';
    for(const x of d.rows){
     const item=el('details'),b=x.data;
@@ -140,7 +142,8 @@ function mount(host,{getClient,companyId,allowed}){
      dl.append(el('dt',label(k)),el('dd',typeof v==='object'?JSON.stringify(v):String(v)));
     }
     item.append(dl);
-    const visit=(k,ref)=>{if(!active(g)||!item.isConnected)return;kind.value=k;svc.value='';query.value=ref;run(0)};
+    const visit=(k,ref)=>{if(!active(g)||!item.isConnected)return;
+     trail.push({kind:kind.value,service:svc.value,query:query.value,page});if(trail.length>20)trail.shift();kind.value=k;svc.value='';query.value=ref;run(0)};
     for(const [field,k] of Object.entries({booking_ref:'bookings',quotation_ref:'quotations',work_order_ref:'work_orders',invoice_ref:'invoices',crew_ref:'crews',material_ref:'materials',supplier_ref:'suppliers',equipment_ref:'equipment_inventory',property_ref:'property_references'})){
      if(b[field])item.append(button('Find '+b[field],()=>visit(k,b[field])));
     }
@@ -242,6 +245,81 @@ function mount(host,{getClient,companyId,allowed}){
      });
      item.append(start,notice,out);
     }
+    if(kind.value==='property_references'){
+     const out=el('section'),note=el('p');note.setAttribute('role','status');
+     const current=()=>active(g)&&item.isConnected;
+     const history=button('Open property history',async()=>{
+      if(!current())return;
+      history.disabled=true;note.textContent='Loading history…';
+      try{
+       const fetchAll=async k=>{
+        const first=await call({p_kind:k,p_query:x.ref,p_page:0});
+        const list=first.rows.slice();
+        if(first.count>100)throw Error();
+        for(let n=1;n<Math.ceil(first.count/20);n++){
+         if(!current())throw Error();
+         const more=await call({p_kind:k,p_query:x.ref,p_page:n});
+         if(more.count!==first.count)throw Error();
+         list.push(...more.rows);
+        }
+        if(list.length!==first.count||new Set(list.map(z=>z.ref)).size!==first.count)throw Error();
+        return list;
+       };
+       const [orders,bookings,pictures]=await Promise.all(['work_orders','bookings','images'].map(fetchAll));
+       if(!current())return;
+       const scoped=z=>z.data.property_ref===x.ref&&z.data.customer_ref===b.customer_ref;
+       const jobs=new Map(orders.filter(scoped).map(z=>[z.data.booking_ref,z]));
+       const events=bookings.filter(scoped).sort((a,b)=>String(b.data.scheduled_start||b.data.requested_on).localeCompare(String(a.data.scheduled_start||a.data.requested_on)));
+       const photos=pictures.filter(z=>z.data.category==='properties'&&z.data.group_ref===x.ref);
+       const service=el('select'),list=el('ol'),count=el('p');
+       service.setAttribute('aria-label','Property service');count.setAttribute('role','status');
+       service.append(new Option('All property services',''));
+       for(const key of new Set(events.map(z=>z.data.service_key)))service.append(new Option(label(key),key));
+       const draw=()=>{
+        list.replaceChildren();let n=0,done=0;
+        for(const event of events){
+         const row=event.data,job=jobs.get(event.ref);
+         if(service.value&&row.service_key!==service.value)continue;
+         n++;if(row.status==='completed')done++;
+         const li=el('li');
+         li.append(el('p',[(row.scheduled_start||row.requested_on).slice(0,10),label(row.service_key),row.status,row.zone_ref].join(' · ')),
+          button('Booking '+event.ref,()=>visit('bookings',event.ref)));
+         if(job)li.append(button('Work order '+job.ref,()=>visit('work_orders',job.ref)));
+         list.append(li);
+        }
+        count.textContent=n+(n===1?' booking · ':' bookings · ')+done+' completed';
+       };
+       service.onchange=draw;draw();
+       out.replaceChildren(el('h4','Property history · '+x.ref),service,count,list,el('p','Undated synthetic viewpoints. These images cannot prove a change in condition or completion of work.'));
+       const grid=el('div');grid.style.display='grid';grid.style.gridTemplateColumns='repeat(auto-fit,minmax(min(100%,16rem),1fr))';grid.style.gap='1rem';
+       for(const side of ['A','B']){
+        const box=el('div'),pick=el('select'),frame=el('div');let token=0;
+        pick.style.maxWidth='100%';pick.setAttribute('aria-label','Viewpoint '+side);
+        pick.append(new Option('Choose viewpoint '+side,''));
+        for(const z of photos)pick.append(new Option(z.ref.slice(x.ref.length+1).replaceAll('-',' '),z.ref));
+        pick.onchange=async()=>{
+         const seq=++token;frame.replaceChildren();
+         const photo=photos.find(z=>z.ref===pick.value);
+         if(!photo||!current())return;
+         frame.textContent='Loading photo…';
+         try{
+          const r=await sb.storage.from('yw610-rosevear-demo').createSignedUrl(photo.data.object_path,120);
+          if(seq!==token||!current())return;
+          if(r.error||!r.data?.signedUrl)throw Error();
+          const img=el('img');img.alt=photo.data.caption||photo.ref;img.style.maxWidth='100%';
+          img.onerror=()=>{if(seq===token&&current())frame.textContent='Photo unavailable.'};
+          img.src=r.data.signedUrl;frame.replaceChildren(img,el('p',img.alt));
+         }catch{if(seq===token&&current())frame.textContent='Photo unavailable.'}
+        };
+        box.append(pick,frame);grid.append(box);
+       }
+       out.append(grid);note.textContent=photos.length+(photos.length===1?' property view available':' property views available');
+       history.hidden=true;service.focus();
+      }catch{if(current())note.textContent='History unavailable. Reopen this property to retry.'}
+      finally{history.disabled=false}
+     });
+     item.append(history,note,out);
+    }
     const job=kind.value==='work_orders'?x.ref:kind.value==='invoices'?b.work_order_ref:null;
     if(job){
      const review=el('section'),result=el('div');
@@ -275,8 +353,8 @@ function mount(host,{getClient,companyId,allowed}){
      }
     }
     const photo=b.synthetic_photo_reference||b.photo_reference||b.reference_photo_id||b.photo_ref;
-    if(photo)item.append(button('Find linked photo',()=>{kind.value='images';svc.value='';query.value=photo;run(0)}));
-    for(const k of x.related||[])item.append(button('View '+label(k),()=>{kind.value=k;svc.value='';query.value=x.ref;run(0)}));
+    if(photo)item.append(button('Find linked photo',()=>visit('images',photo)));
+    for(const k of x.related||[])item.append(button('View '+label(k),()=>visit(k,x.ref)));
     if(kind.value==='images'&&b.object_path)item.append(button('View photo',async e=>{
      const btn=e.currentTarget;btn.disabled=true;
      try{const r=await sb.storage.from('yw610-rosevear-demo').createSignedUrl(b.object_path,120);
