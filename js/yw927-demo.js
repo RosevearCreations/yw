@@ -1,5 +1,65 @@
 (()=>{'use strict';
 const C='03bcf48e-a4f5-4427-9aba-b0f91f39b16b';
+function trialContract(c,rows,allowed){
+ const check=(ok,msg)=>{if(!ok)throw Error(msg)};
+ const day=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\d$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+ const money=x=>Number.isSafeInteger(x)&&x>0&&x<=1e10;
+ const guard=()=>check(allowed()===true,'Workspace changed');
+ guard();
+ check(c.synthetic===true&&c.auto_renew===false&&day(c.contract_start)&&day(c.contract_end)&&c.contract_start<c.contract_end,'Invalid term');
+ const recurring=['per_visit','per_event'].includes(c.billing_model);
+ const dates=new Set(),items=new Map();
+ let total=0;
+ if(recurring)check(c.status==='active_fixture'&&c.external_notice_allowed===false&&!rows.length,'Invalid visit agreement');
+ else{
+  check(c.status==='draft_fixture'&&c.currency==='CAD'&&c.automatic_charge===false&&c.posting_allowed===false&&c.external_actions_allowed===false&&['seasonal_fixed','milestone'].includes(c.billing_model)&&rows.length>0&&money(c.contract_subtotal_cents),'Invalid billing agreement');
+  for(const m of rows){
+   check(m.synthetic===true&&m.contract_ref===c.fixture_id&&m.fixture_id&&!items.has(m.fixture_id)&&m.approval_required===true&&m.posting_allowed===false&&m.external_actions_allowed===false&&m.invoice_state==='not_issued'&&m.billing_trigger===(c.billing_model==='milestone'?'approved_milestone':'approved_period'),'Invalid installment');
+   check(day(m.due_on)&&m.due_on>=c.contract_start&&m.due_on<=c.contract_end&&!dates.has(m.due_on),'Invalid or duplicate due date');
+   check(money(m.subtotal_cents)&&m.tax_cents_fixture===Math.round(m.subtotal_cents*13/100)&&m.gross_cents===m.subtotal_cents+m.tax_cents_fixture,'Tax or amount mismatch');
+   total+=m.subtotal_cents;dates.add(m.due_on);
+   items.set(m.fixture_id,{id:m.fixture_id,date:m.due_on,gross:m.gross_cents,state:'pending',applied:0,refunded:0});
+  }
+  check(total===c.contract_subtotal_cents,'Allocation mismatch');
+ }
+ let status='active',term=null;
+ const read=()=>{guard();return {status,term:term&&{...term},rows:Array.from(items.values(),r=>({...r}))}};
+ function act(action,id,arg){
+  guard();
+  check(status==='active','Agreement cancelled');
+  if(action==='cancel'){status='cancelled';term=null;for(const x of items.values())if(!x.invoice)x.state='cancelled';return read()}
+  if(action==='renew'){
+   check(!term&&arg?.approved===true&&day(arg.start)&&day(arg.end)&&arg.start>c.contract_end&&arg.end>arg.start,'Approve a new non-overlapping term');
+   term={start:arg.start,end:arg.end};return read();
+  }
+  const r=items.get(id);check(r,'Unknown installment');
+  if(action==='issue'&&r.invoice)return read();
+  if(action==='deposit'){
+   check(r.invoice&&!r.transaction&&arg?.approved===true&&money(arg.available)&&money(arg.amount)&&arg.amount<=Math.min(arg.available,r.gross),'Deposit exceeds available funds or balance');
+   r.applied=arg.amount;r.transaction='TRIAL-PAY-'+id;
+  }else if(action==='refund'){
+   check(r.transaction&&arg?.source===r.transaction&&money(arg.amount)&&arg.amount<=r.applied-r.refunded,'Check original payment and amount');
+   r.refunded+=arg.amount;r.credit='TRIAL-CREDIT-'+r.transaction;
+  }else{
+   check(!r.invoice&&r.state!=='cancelled','Closed installment');
+   if(action==='defer')r.state='deferred';
+   else if(action==='stop')r.state='cancelled';
+   else if(action==='reschedule'){
+    check(r.state==='deferred'&&arg?.approved===true&&day(arg.date)&&arg.date>=c.contract_start&&arg.date<=c.contract_end&&!dates.has(arg.date),'Choose a different unused date within the contract');
+    dates.delete(r.date);dates.add(arg.date);r.date=arg.date;r.state='pending';
+   }else if(action==='approve'){check(r.state==='pending','Reschedule first');r.state='approved'}
+   else if(action==='issue'){check(r.state==='approved','Approval required');r.invoice='TRIAL-'+id;r.state='issued'}
+   else throw Error('Unknown action');
+  }
+  return read();
+ }
+ return {act,read};
+}
+function trialQualifications(employee,credentials,on){
+ const rows=credentials.filter(q=>q.employee_ref===employee.fixture_id);
+ const valid=rows.filter(q=>q.status==='current_fixture'&&q.legal_credential===false&&q.issued_on<=on&&q.expires_on>on);
+ return {hold:!rows.length||valid.length!==rows.length||employee.status!=='active_fixture'||employee.hire_date>on,rows,valid};
+}
 function stockReplay(source){
  const {material:m,balance:b,quotes,line:l,purchase:p,deliveries,issues,adjustments}=source;
  const check=(ok,reason)=>{if(!ok)throw Error(reason)};
@@ -108,6 +168,79 @@ function mount(host,{getClient,companyId,allowed}){
       finally{inspect.disabled=false}
      });
      item.append(inspect,out);
+    }
+    if(['employees','recurring_contracts','supplemental_contracts'].includes(kind.value)){
+     const employee=kind.value==='employees',supplemental=kind.value==='supplemental_contracts';
+     const out=el('section'),notice=el('p');
+     notice.setAttribute('role','status');
+     const valid=()=>active(g)&&item.isConnected;
+     const field=(name,type='date')=>{const v=el('input');v.type=type;v.setAttribute('aria-label',name);v.placeholder=name;return v};
+     const start=button(employee?'Check qualifications':'Start contract trial',async()=>{
+      if(!valid())return;
+      start.disabled=true;out.replaceChildren();notice.textContent='Loading…';
+      try{
+       const result=employee||supplemental?await call({p_kind:employee?'qualifications':'progress_billing_milestones',p_query:x.ref,p_page:0}):{count:0,rows:[]};
+       if(!valid())return;
+       if(result.count!==result.rows.length||b.fixture_id!==x.ref)throw Error('Incomplete source records');
+       const records=result.rows.map(z=>z.data);
+       notice.textContent='';
+       if(employee){
+        const on=field('Review date'),report=el('div');
+        on.value=new Date().toISOString().slice(0,10);
+        const show=()=>{
+         if(!valid())return;
+         const t=trialQualifications(b,records,on.value);
+         report.replaceChildren(el('p',(!on.value||t.hold?'Hold for review':'Dates current')+' · Simulation only. No field clearance.'));
+         if(!t.rows.length)report.append(el("p","No qualification records found."));
+         for(const q of t.rows)report.append(el('p',q.qualification_name+' · expires '+q.expires_on+(on.value&&t.valid.includes(q)?' · current':' · review')));
+        };
+        on.onchange=show;out.append(el('span','Review date '),on,report);show();return;
+       }
+       const trial=trialContract(b,records,valid),cad=n=>(n/100).toFixed(2)+' CAD';
+       const amount=v=>{if(!/^\d{1,8}(\.\d{1,2})?$/.test(v.value))throw Error('Enter CAD with up to two decimal places');return Math.round(Number(v.value)*100)};
+       const action=(title,key,id,args)=>button(title,()=>{
+        if(!valid())return;
+        try{draw(trial.act(key,id,args?.()));notice.textContent=title+' · simulation only'}
+        catch(e){notice.textContent=e.message}
+       });
+       function draw(state){
+        out.replaceChildren(el('h4','Contract trial · '+state.status),el('p','Temporary simulation. Restarting or leaving clears changes. No real approvals, invoices, payments or messages.'));
+        start.textContent='Restart contract trial';
+        if(state.status==='active'){
+         if(state.term)out.append(el('p','Trial renewal '+state.term.start+' to '+state.term.end));
+         else{
+          const from=field('Renewal start'),to=field('Renewal end');
+          out.append(el('p','New term start and end'),from,to,action('Approve trial renewal','renew',null,()=>({approved:true,start:from.value,end:to.value})));
+         }
+         out.append(action('Cancel trial agreement','cancel'));
+        }
+        for(const r of state.rows){
+         const box=el('fieldset'),id=r.id;
+         box.append(el('legend',r.date+' · '+cad(r.gross)+' · '+r.state),el('p',id));
+         if(r.invoice)box.append(el('p',r.invoice+' · Applied '+cad(r.applied)+' · Refunded '+cad(r.refunded)+' · Balance '+cad(r.gross-r.applied+r.refunded)),el('p',[r.transaction,r.credit].filter(Boolean).join(' · ')));
+         if(state.status==='active'&&r.state!=='cancelled'){
+          if(!r.invoice){
+           if(r.state==='deferred'){
+            const date=field('New due date');
+            box.append(date,action('Approve new date','reschedule',id,()=>({date:date.value,approved:true})));
+           }else box.append(r.state==='pending'?action('Approve trial work','approve',id):action('Issue trial invoice','issue',id),action('Defer','defer',id));
+           box.append(action('Cancel installment','stop',id));
+          }else if(!r.transaction){
+           const funds=field('Available CAD','text'),apply=field('Apply CAD','text');
+           box.append(el('p','One trial deposit per installment'),funds,apply,action('Apply approved trial deposit','deposit',id,()=>({approved:true,available:amount(funds),amount:amount(apply)})));
+          }else if(r.applied>r.refunded){
+           const refund=field('Refund CAD','text');
+           box.append(refund,action('Record trial refund','refund',id,()=>({source:r.transaction,amount:amount(refund)})));
+          }
+         }
+         out.append(box);
+        }
+       }
+       draw(trial.read());
+      }catch{if(valid())notice.textContent='Review unavailable. Check the owner session and source records.'}
+      finally{start.disabled=false}
+     });
+     item.append(start,notice,out);
     }
     const job=kind.value==='work_orders'?x.ref:kind.value==='invoices'?b.work_order_ref:null;
     if(job){
