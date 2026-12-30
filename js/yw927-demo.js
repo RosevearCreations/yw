@@ -69,6 +69,24 @@ function trialQualifications(employee,credentials,on){
  const valid=rows.filter(q=>q.status==='current_fixture'&&q.legal_credential===false&&q.issued_on<=on&&q.expires_on>on);
  return {hold:!rows.length||valid.length!==rows.length||employee.status!=='active_fixture'||employee.hire_date>on,rows,valid};
 }
+function reviewCrew(crew,members,people,qualifications,on){
+ const roster=members.filter(m=>m.crew_ref===crew.fixture_id&&m.status==='active_fixture'&&m.effective_from<=on&&(!m.effective_to||m.effective_to>=on));
+ const unique=new Set(roster.map(m=>m.employee_ref));
+ const rows=roster.map(m=>{
+  const person=people.find(p=>p.fixture_id===m.employee_ref);
+  const q=person&&trialQualifications(person,qualifications.filter(x=>x.service_key===crew.service_key),on);
+  const reason=!person?'Employee missing':person.service_key!==crew.service_key?'Review service assignment':!q.rows.length?'No qualification records':q.hold?'Review qualification dates or employment':'Dates current';
+  return {id:m.employee_ref,name:person?.display_name||m.employee_ref,role:m.membership_role,reason,hold:reason!=='Dates current'};
+ });
+ const problems=[];
+ if(!on||crew.status!=='active_fixture')problems.push('Check the date and crew status');
+ if(!rows.some(r=>r.role==='lead'))problems.push('No active crew lead');
+ if(unique.size!==rows.length)problems.push('Duplicate assignment');
+ if(rows.length>crew.capacity_workers)problems.push('Over crew capacity');
+ const held=rows.filter(r=>r.hold).length;
+ if(held)problems.push(held+' member(s) need review');
+ return {rows,problems};
+}
 function stockReplay(source){
  const {material:m,balance:b,quotes,line:l,purchase:p,deliveries,issues,adjustments}=source;
  const check=(ok,reason)=>{if(!ok)throw Error(reason)};
@@ -144,7 +162,7 @@ function mount(host,{getClient,companyId,allowed}){
    status.textContent=d.count+' matching records · page '+(page+1)+' · simulation only';
    for(const x of d.rows){
     const item=el('details'),b=x.data;
-    item.append(el('summary',[x.ref,b.item_name||b.supplier_name||b.asset_name||b.display_name||b.description||b.service_key,b.status,b.total_cad||b.gross_total_cad].filter(Boolean).join(' · ')));
+    item.append(el('summary',[x.ref,b.crew_name||b.title||b.item_name||b.supplier_name||b.asset_name||b.display_name||b.description||b.service_key,b.status,b.total_cad||b.gross_total_cad].filter(Boolean).join(' · ')));
     const dl=el('dl');
     for(const [k,v] of Object.entries(b)){
      if(v==null||['object_path','fixture_id','synthetic'].includes(k))continue;
@@ -355,6 +373,36 @@ function mount(host,{getClient,companyId,allowed}){
       finally{history.disabled=false}
      });
      item.append(history,note,out);
+    }
+    if(kind.value==='crews'){
+     const out=el('div');out.setAttribute('aria-live','polite');
+     const review=button('Review crew by date',async()=>{
+      if(!active(g)||!item.isConnected)return;
+      review.disabled=true;out.replaceChildren(el('p','Checking roster…'));
+      try{
+       const get=async (k,q)=>{
+        const d=await call({p_kind:k,p_query:q,p_page:0});
+        if(d.rows.length!==d.count)throw Error();
+        return d.rows.map(z=>z.data);
+       };
+       const members=(await get('crew_memberships',x.ref)).filter(m=>m.crew_ref===x.ref);
+       if(!active(g)||!item.isConnected)return;
+       const ids=[...new Set(members.map(m=>m.employee_ref))];
+       const pairs=await Promise.all(ids.map(id=>Promise.all([get('employees',id),get('qualifications',id)])));
+       if(!active(g)||!item.isConnected)return;
+       const people=pairs.flatMap(p=>p[0]),certs=pairs.flatMap(p=>p[1]);
+       const date=el('input'),info=el('div');date.type='date';date.setAttribute('aria-label','Crew review date');date.value=new Date().toISOString().slice(0,10);
+       const draw=()=>{
+        if(!active(g)||!item.isConnected)return;
+        const {rows,problems}=reviewCrew(b,members,people,certs,date.value);
+        info.replaceChildren(el('p',rows.length+' of '+b.capacity_workers+' places filled · '+(problems.join(' · ')||'Dates current')),el('p','Demonstration only. No field clearance or dispatch.'));
+        for(const r of rows)info.append(el('p',r.name+' · '+r.role+' · '+r.reason),button('Review '+r.id,()=>visit('employees',r.id)));
+       };
+       date.onchange=draw;out.replaceChildren(el('span','Crew review date '),date,info);draw();
+      }catch{if(active(g)&&item.isConnected)out.replaceChildren(el('p','Unable to verify the entire roster. Reopen to retry.'))}
+      finally{review.disabled=false}
+     });
+     item.append(review,out);
     }
     const job=kind.value==='work_orders'?x.ref:kind.value==='invoices'?b.work_order_ref:null;
     if(job){
