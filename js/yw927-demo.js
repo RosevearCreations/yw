@@ -445,6 +445,55 @@ function mount(host,{getClient,companyId,allowed}){
      });
      item.append(review,out);
     }
+    const costJob=kind.value==='work_orders'&&b.status==='completed_fixture'?x.ref:['job_profitability','timesheets','invoices'].includes(kind.value)?b.work_order_ref:null;
+    if(costJob){
+     const panel=el('div'),note=el('p'),load=button('Review time and job costs',()=>refresh());
+     note.setAttribute('role','status');item.append(load,note,panel);
+     const current=()=>active(g)&&item.isConnected;
+     const cad=n=>Number(n).toFixed(2)+' CAD';
+     async function refresh(command=null){
+      if(!current()||load.disabled)return;
+      load.disabled=true;panel.replaceChildren();note.textContent='Reconciling hours and costs…';
+      try{
+       const {data,error}=await sb.rpc('ywi_927_job_review',{p_company:C,p_job:costJob,p_command:command});
+       if(!current())return;
+       const d=data?.review;
+       if(error||data?.company!==C||data.simulation!==true||data.posting!==false||d?.job!==costJob||!Array.isArray(d.staff))throw Error();
+       panel.append(el('h4','Time review · '+costJob),el('p','Saved demonstration only. Payroll, invoices and original hours stay unchanged.'),
+        el('p','Revenue before tax '+cad(d.revenue)+' · Materials '+cad(d.materials)),
+        el('p','Original labour '+cad(d.original)+' · Reviewed labour '+cad(d.labour)+' · Change '+cad(d.variance)),
+        el('p','Contribution '+cad(d.contribution)+' before overhead, employer burden and depreciation.'));
+       for(const row of d.staff){
+        const box=el('fieldset'),base={sheet:row.ref,revision:row.revision},minutes=row.accepted??row.source_minutes;
+        box.style.minWidth='0';
+        box.append(el('legend',row.employee_name+' · '+row.ref),
+         el('p',cad(row.rate)+' per hour · Original '+row.source_minutes+' min · Current '+minutes+' min · Revision '+row.revision));
+        if(row.action)box.append(el('p',({propose:'Pending',approve:'Approved',reject:'Rejected'})[row.action]+' · '+row.requested+' min · '+label(row.reason)));
+        if(row.action==='propose'){
+         box.append(el('p','Proposed labour change '+cad((row.requested-minutes)*row.rate/60)),
+          button('Approve trial change',()=>refresh({...base,action:'approve'})),
+          button('Reject trial change',()=>refresh({...base,action:'reject'})));
+        }else{
+         const duration=el('input'),reason=el('select');
+         duration.type='number';duration.min='1';duration.max='1440';duration.step='1';duration.value=String(minutes);
+         duration.setAttribute('aria-label','Corrected minutes for '+row.ref);reason.setAttribute('aria-label','Correction reason for '+row.ref);
+         for(const key of ['break','late_start','early_finish','extra_time','restore'])reason.append(new Option(label(key),key));
+         reason.onchange=()=>{duration.disabled=reason.value==='restore';if(duration.disabled)duration.value=String(row.source_minutes)};
+         box.append(el('p','Proposed total minutes and reason'),duration,reason,button('Propose trial change',()=>{
+          const n=Number(duration.value),why=reason.value;
+          if(!Number.isInteger(n)||n<1||n>1440||n===minutes||(why!=='restore'&&((why==='extra_time')!==(n>minutes)))){
+           note.textContent='Enter a different total between 1 and 1440 minutes. Choose extra time for an increase or a matching reason for a decrease.';return;
+          }
+          refresh({...base,action:'propose',minutes:n,reason:why});
+         }));
+        }
+        panel.append(box);
+       }
+       note.textContent=command?'Trial review saved.':'Original job costs reconciled.';
+      }catch{if(current()){panel.replaceChildren();note.textContent='Unable to confirm this review. Reload time and job costs before retrying.'}}
+      finally{load.disabled=false}
+     }
+    }
     const job=kind.value==='work_orders'?x.ref:kind.value==='invoices'?b.work_order_ref:null;
     if(job||kind.value==='customer_account_statements'||kind.value==='customer_test_profiles'){
      const customer=kind.value==='customer_test_profiles'?x.ref:b.customer_ref;
