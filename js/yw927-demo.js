@@ -374,6 +374,47 @@ function mount(host,{getClient,companyId,allowed}){
      });
      item.append(history,note,out);
     }
+    if(kind.value==='bookings'&&b.status==='confirmed'){
+     const box=el('fieldset'),when=el('input'),asset=el('select'),result=el('div');
+     const current=()=>active(g)&&item.isConnected;
+     when.type='datetime-local';when.value=b.scheduled_start.slice(0,16);
+     when.setAttribute('aria-label','Proposed local start');
+     asset.setAttribute('aria-label','Trial equipment');
+     asset.append(new Option('Crew only',''));asset.style.maxWidth='100%';
+     result.setAttribute('role','status');
+     const clear=()=>result.replaceChildren();when.oninput=asset.onchange=clear;
+     const test=button('Check trial time',async()=>{
+      if(!current()||box.disabled)return;
+      if(!when.value){result.replaceChildren(el('p','Choose a date and time.'));return}
+      box.disabled=true;result.replaceChildren(el('p','Checking assignments…'));
+      try{
+       const {data,error}=await sb.rpc('ywi_927_slot',{p_company:C,p_booking:x.ref,p_start:when.value,p_asset:asset.value||null});
+       if(!current())return;
+       const s=data?.slot;
+       if(error||data?.company!==C||data.simulation!==true||data.posting!==false||s?.booking!==x.ref||s.dispatch!==false||!Array.isArray(s.holds)||!Array.isArray(s.conflicts))throw Error();
+       result.replaceChildren(el('p',s.start.replace('T',' ')+' to '+s.finish.replace('T',' ')),
+        el('p',s.holds.length?'Held · '+s.holds.join(' · '):'No conflict found for the selected resources. No field clearance.'));
+       for(const ref of s.conflicts)result.append(button('Review conflict '+ref,()=>visit('work_orders',ref)));
+       if(s.crew)result.append(button('Review crew '+s.crew,()=>visit('crews',s.crew)));
+      }catch{if(current())result.replaceChildren(el('p','Unable to check this slot. No changes made.'))}
+      finally{box.disabled=false}
+     });
+     const loadAssets=button('Include equipment',async()=>{
+      if(!current()||box.disabled)return;
+      box.disabled=true;clear();
+      try{
+       const page=await call({p_kind:'equipment_inventory',p_service:b.service_key,p_page:0,p_query:''});
+       if(!current())return;
+       if(page.count!==page.rows.length||!page.count)throw Error();
+       for(const z of page.rows)asset.append(new Option(z.data.asset_name+' · '+z.data.status,z.ref));
+       loadAssets.hidden=true;asset.hidden=false;
+      }catch{if(current())result.replaceChildren(el('p','Equipment unavailable. Crew checks are still available.'))}
+      finally{box.disabled=false}
+     });
+     asset.hidden=true;box.style.minWidth='0';when.style.maxWidth='100%';
+     box.append(el('legend','Try a different time'),el('p','Local time · Keeps the booking duration. No rescheduling or dispatch.'),when,loadAssets,asset,test,result);
+     item.append(box);
+    }
     if(kind.value==='crews'){
      const out=el('div');out.setAttribute('aria-live','polite');
      const review=button('Review crew by date',async()=>{
