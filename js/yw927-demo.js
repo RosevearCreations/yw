@@ -445,6 +445,37 @@ function mount(host,{getClient,companyId,allowed}){
      });
      item.append(review,out);
     }
+    if(kind.value==='incident_scenarios'){
+     const area=el('div'),notice=el('p'),openCase=button('Review trial near miss',()=>update());
+     notice.setAttribute('role','status');item.append(openCase,notice,area);
+     const current=()=>active(g)&&item.isConnected;
+     const names={reported:'Reported',investigate:'Under investigation',assign:'Assigned to crew lead',review:'Awaiting review',return:'Returned for correction',close:'Trial closed',reopen:'Reopened'};
+     async function update(command=null){
+      if(!current()||openCase.disabled)return;
+      openCase.disabled=true;area.replaceChildren();notice.textContent='Loading trial case…';
+      try{
+       const {data,error}=await sb.rpc('ywi_927_case',{p_company:C,p_incident:x.ref,p_command:command});
+       if(!current())return;
+       const r=data?.review;
+       if(error||data?.company!==C||data.simulation!==true||data.posting!==false||r?.incident!==x.ref||r.release!==false||r.notify!==false||!names[r.step])throw Error();
+       const act=(title,step,measure)=>button(title,()=>update({revision:r.revision,step,...(measure?{measure}:{})}));
+       area.append(el('p','Simulation only. No notices, incident filings or field clearance.'),button('View lead '+r.lead,()=>visit('employees',r.lead)));
+       if(r.measure)area.append(el('p','Action · '+label(r.measure)));
+       if(['reported','reopen'].includes(r.step))area.append(act('Start trial investigation','investigate'));
+       if(['investigate','return'].includes(r.step))for(const key of ['briefing','equipment_review','site_review'])area.append(act('Assign '+label(key),'assign',key));
+       if(r.step==='assign')area.append(act('Submit for trial review','review'));
+       if(r.step==='review')area.append(act('Return for correction','return'),act('Close trial case','close'));
+       if(r.step==='close')area.append(act('Reopen trial case','reopen'));
+       const history=el('details');history.append(el('summary','Recent actions (up to 20)'));
+       for(const event of r.history)history.append(el('p',[event.revision,new Date(event.at).toLocaleString(),names[event.step],event.measure&&label(event.measure)].filter(Boolean).join(' · ')));
+       area.append(history);notice.textContent=names[r.step]+' · Revision '+r.revision;
+      }catch{if(current()){area.replaceChildren();notice.textContent='Unable to confirm the latest action. Reopen the trial case to check.'}}
+      finally{openCase.disabled=false}
+     }
+    }
+    if(kind.value==='rework_records'){
+     for(const k of ['quality_inspections','customer_signoffs','work_orders'])item.append(button('Review '+label(k),()=>visit(k,b.work_order_ref)));
+    }
     const costJob=kind.value==='work_orders'&&b.status==='completed_fixture'?x.ref:['job_profitability','timesheets','invoices'].includes(kind.value)?b.work_order_ref:null;
     if(costJob){
      const panel=el('div'),note=el('p'),load=button('Review time and job costs',()=>refresh());
