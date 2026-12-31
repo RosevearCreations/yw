@@ -405,6 +405,40 @@ function mount(host,{getClient,companyId,allowed}){
      item.append(review,out);
     }
     const job=kind.value==='work_orders'?x.ref:kind.value==='invoices'?b.work_order_ref:null;
+    if(job||kind.value==='customer_account_statements'||kind.value==='customer_test_profiles'){
+     const customer=kind.value==='customer_test_profiles'?x.ref:b.customer_ref;
+     const ledger=el('section');ledger.setAttribute('aria-live','polite');
+     const show=button('Reconcile payer statement',()=>statement(false));
+     const issue=button('Issue saved trial invoice',()=>{
+      if(window.confirm('Issue this demonstration copy only? No invoice will be sent and no charge will be made.'))statement(true);
+     });
+     issue.hidden=true;
+     item.append(show,issue,ledger);
+     async function statement(approve){
+      if(!active(g)||!item.isConnected||show.disabled||!customer)return;
+      issue.disabled=show.disabled=true;ledger.replaceChildren(el('p','Reconciling statement…'));
+      try{
+       const {data,error}=await sb.rpc('ywi_927_receivables',{p_company:C,p_customer:customer,p_issue_job:approve?job:null,p_approved:approve});
+       if(!active(g)||!item.isConnected)return;
+       const s=data?.statement;
+       if(error||data?.company!==C||data.simulation!==true||data.posting!==false||s?.customer!==customer||!Array.isArray(s.entries)||approve&&data.receipt?.job!==job)throw Error();
+       const cad=n=>{if(n==null||!Number.isFinite(Number(n)))throw Error();return Number(n).toFixed(2)+' CAD'};
+       const panel=el('div');
+       panel.append(el('h4','Trial statement · '+customer),el('p','Source as of '+s.as_of+' · Includes subsequent simulation payments. No delivery or posting.'),
+        el('p','Invoiced '+cad(s.gross)+' · Credits '+cad(s.credits)+' · Net payments '+cad(s.paid)+' · Original balance '+cad(s.original)),
+        el('p','Trial payments '+cad(s.trial)+' · Outstanding '+cad(s.outstanding)+' · Disputed '+cad(s.held)),
+        el('p','Available for payment simulation '+cad(s.available)+' · Unapplied deposits '+cad(s.unapplied)));
+       for(const e of s.entries){
+        const line=el('div');
+        line.append(button(e.invoice,()=>visit('invoices',e.invoice)),el('p','Due '+e.due+' · Remaining '+cad(e.remaining)+' · Held '+cad(e.held)+' · Available '+cad(e.available)+(e.issued_at?' · Trial issued '+new Date(e.issued_at).toLocaleString():'')));
+        if(e.held>0)line.append(button('Dispute for '+e.invoice,()=>visit('invoice_disputes',e.invoice)));
+        panel.append(line);
+       }
+       if(approve){issue.hidden=true;ledger.replaceChildren(el('p','Trial invoice recorded · '+data.receipt.invoice),panel)}
+       else ledger.replaceChildren(panel);
+      }catch{if(active(g)&&item.isConnected)ledger.replaceChildren(el('p','Statement unavailable. Reconcile again to check the latest issuance status.'))}
+      finally{issue.disabled=show.disabled=false}
+     }
     if(job){
      const review=el('section'),result=el('div');
      result.setAttribute('aria-live','polite');
@@ -430,11 +464,13 @@ function mount(host,{getClient,companyId,allowed}){
         el('p','Disputed '+cad(d.held)+' · Simulated payment '+cad(d.simulated)+' · Available for simulation '+cad(d.collectible)),
         el('p','Simulation only. No invoice delivery, reminders, charges or ledger entries.'));
        if(d.held>0)panel.append(button('Review dispute',()=>visit('invoice_disputes',d.invoice)));
+       issue.hidden=!d.saved;
        if(!d.saved)panel.append(button('Save simulation draft',()=>reviewDraft(true)));
        result.replaceChildren(panel);
       }catch{if(active(g)&&item.isConnected)result.replaceChildren(el('p','Draft unavailable. Reopen the review to check saved status.'));}
       finally{inspect.disabled=false;}
      }
+    }
     }
     const photo=b.synthetic_photo_reference||b.photo_reference||b.reference_photo_id||b.photo_ref;
     if(photo)item.append(button('Find linked photo',()=>visit('images',photo)));
