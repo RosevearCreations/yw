@@ -116,9 +116,81 @@ function stockReplay(source){
  check(available>=0&&available===b.expected_on_hand&&issued===b.issued_quantity&&delta===b.adjustment_quantity,'Stock variance');
  return {available,received,issued,delta,receive,project(n){check(qty(n)&&n<=available,'Insufficient stock or invalid quantity');return available-n}};
 }
+// All trial amounts use cents. No persistence or external actions.
+function trialCents(value){
+ if(!['string','number'].includes(typeof value)||!/^\d{1,9}(?:\.\d{1,2})?$/.test(String(value)))throw Error('Enter a CAD amount with up to two decimals.');
+ return Math.round(Number(value)*100);
+}
+function costPlan(d,minutes,rate,subcontract,overhead,burden,budget){
+ const revenue=trialCents(d.revenue),labour=trialCents(d.labour),materials=trialCents(d.materials);
+ if(!/^\d{1,6}$/.test(String(minutes))||(+minutes>0)!==(trialCents(rate)>0))throw Error('Enter both equipment minutes and rate, or zero for both.');
+ if(!Number.isFinite(d.contribution)||Math.round(d.contribution*100)!==revenue-labour-materials)throw Error('Refresh job costs.');
+ const equipment=Math.round(minutes*trialCents(rate)/60);
+ const extra=equipment+trialCents(subcontract)+trialCents(overhead)+trialCents(burden);
+ const total=labour+materials+extra,net=revenue-total;
+ return {equipment,extra,total,net,variance:trialCents(budget)-total,margin:revenue?(net*100/revenue).toFixed(2)+'%':'Unavailable'};
+}
+function paymentPlan(s,amount){
+ const date=v=>{
+  if(typeof v!=='string'||!/^\d{4}-\d\d-\d\d$/.test(v)||!Number.isFinite(Date.parse(v))||new Date(v).toISOString().slice(0,10)!==v)throw Error('Invalid statement date.');
+  return Date.parse(v)/86400000;
+ };
+ const day=date(s.as_of),seen=new Set(),buckets=[0,0,0,0,0],lines=[];
+ let available=0,held=0,left=trialCents(amount);
+ for(const e of [...s.entries].sort((a,b)=>date(a.due)-date(b.due)||String(a.invoice).localeCompare(String(b.invoice)))){
+  const age=day-date(e.due),open=trialCents(e.available),blocked=trialCents(e.held);
+  if(typeof e.invoice!=='string'||!e.invoice.trim()||seen.has(e.invoice)||open+blocked!==trialCents(e.remaining))throw Error('Check invoice balances.');
+  seen.add(e.invoice);
+  available+=open;held+=blocked;
+  buckets[age<=0?0:age<=30?1:age<=60?2:age<=90?3:4]+=open;
+  const applied=Math.min(open,left);
+  if(applied)lines.push({invoice:e.invoice,applied,remaining:open-applied});
+  left-=applied;
+ }
+ if(!seen.size||held!==trialCents(s.held)||available!==trialCents(s.available)||held+available!==trialCents(s.outstanding))throw Error('Refresh statement totals.');
+ if(left)throw Error('Amount exceeds the undisputed balance.');
+ return {lines,buckets,held,after:available-trialCents(amount)};
+}
+// Single-event sandbox per statement. Replaying the reference cannot apply it twice.
+function receiptTrial(s){
+ const initial=paymentPlan(s,0);
+ let recorded=null;
+ return (ref,amount,outcome)=>{
+  const cash=trialCents(amount);
+  if(!cash||!/^TRIAL-[A-Z0-9-]{1,32}$/.test(ref)||!['success','failed'].includes(outcome))throw Error('Choose a positive amount and a valid trial outcome.');
+  if(recorded){
+   if(ref!==recorded.ref||cash!==recorded.requested||outcome!==recorded.outcome)throw Error('Reset the trial before changing the event.');
+   return {...recorded,replay:true};
+  }
+  const received=outcome==='success'?cash:0;
+  const applied=Math.min(received,initial.after),credit=received-applied;
+  const allocation=paymentPlan(s,(applied/100).toFixed(2));
+  const journal=received?[{debitCash:received,creditReceivables:applied,creditUnapplied:credit}]:[];
+  recorded={ref,outcome,requested:cash,receipts:journal.length,journal,allocation,replay:false,notify:false,posting:false};
+  return recorded;
+ };
+}
 function mount(host,{getClient,companyId,allowed}){
  const el=(tag,title)=>{const e=document.createElement(tag);if(title)e.textContent=title;return e};
  const button=(title,fn)=>{const e=el('button',title);e.type='button';e.onclick=fn;return e};
+ function calculator(title,description,fields,render){
+  const box=el('fieldset'),out=el('div'),inputs=[];
+  box.style.minWidth='0';out.setAttribute('role','status');
+  box.append(el('legend',title),el('p',description+' This preview resets when you reload. Nothing is saved or sent.'));
+  for(const [name,value] of fields){
+   const label=el('label',name+' '),input=el('input');
+   label.style.display='block';input.style.maxWidth='100%';
+   input.inputMode=name.includes('minutes')?'numeric':'decimal';input.value=String(value);
+   input.oninput=()=>out.replaceChildren();label.append(input);box.append(label);inputs.push(input);
+  }
+  function calculate(){
+   out.replaceChildren();
+   try{for(const line of render(...inputs.map(x=>x.value.trim())))out.append(el('p',line))}
+   catch(e){out.textContent=e.message}
+  }
+  box.append(button('Calculate preview',calculate),out);calculate();return box;
+ }
+ const money=c=>(c/100).toFixed(2)+' CAD';
  const label=s=>s.replaceAll('_',' ').replace(/^./,x=>x.toUpperCase());
  const kind=el('select'),svc=el('select'),query=el('input'),controls=el('fieldset'),rows=el('div'),status=el('p');
  for(const [e,name] of [[kind,'Demo records'],[svc,'Demo service'],[query,'Search demo records']])e.setAttribute('aria-label',name);
@@ -494,6 +566,14 @@ function mount(host,{getClient,companyId,allowed}){
         el('p','Revenue before tax '+cad(d.revenue)+' · Materials '+cad(d.materials)),
         el('p','Original labour '+cad(d.original)+' · Reviewed labour '+cad(d.labour)+' · Change '+cad(d.variance)),
         el('p','Contribution '+cad(d.contribution)+' before overhead, employer burden and depreciation.'));
+       panel.append(calculator('Job budget comparison','Enter estimated costs in CAD. Include depreciation in the equipment rate if applicable. The starting budget is original labour plus materials.',[
+        ['Equipment minutes',0],['Equipment per hour',0],['Subcontractors',0],['Allocated overhead',0],['Employer costs',0],['Cost budget',(Number(d.original)+Number(d.materials)).toFixed(2)]
+       ],(...values)=>{
+        const a=costPlan(d,...values);
+        return ['Equipment '+money(a.equipment)+' · All added costs '+money(a.extra),
+         'Estimated cost '+money(a.total)+' · '+(a.variance<0?'Over budget ':'Budget remaining ')+money(Math.abs(a.variance)),
+         'Estimated result before tax '+money(a.net)+' · Margin '+a.margin];
+       }));
        for(const row of d.staff){
         const box=el('fieldset'),base={sheet:row.ref,revision:row.revision},minutes=row.accepted??row.source_minutes;
         box.style.minWidth='0';
@@ -549,6 +629,41 @@ function mount(host,{getClient,companyId,allowed}){
         el('p','Invoiced '+cad(s.gross)+' · Credits '+cad(s.credits)+' · Net payments '+cad(s.paid)+' · Original balance '+cad(s.original)),
         el('p','Trial payments '+cad(s.trial)+' · Outstanding '+cad(s.outstanding)+' · Disputed '+cad(s.held)),
         el('p','Available for payment simulation '+cad(s.available)+' · Unapplied deposits '+cad(s.unapplied)));
+       panel.append(calculator('Undisputed payment preview','Age at '+s.as_of+' using current trial balances. Oldest due first, including future balances last. Disputes and deposits are excluded.',[
+        ['Trial amount in CAD',0]
+       ],amount=>{
+        const plan=paymentPlan(s,amount);
+        return ['Available before allocation by days overdue',
+         ...plan.buckets.map((n,i)=>['Current','1–30','31–60','61–90','Over 90'][i]+' · '+money(n)),
+         ...plan.lines.map(l=>l.invoice+' · Apply '+money(l.applied)+' · Available after '+money(l.remaining)),
+         'Undisputed balance after preview '+money(plan.after)+' · Still held '+money(plan.held)];
+       }));
+       const trialBox=el('fieldset'),trialAmount=el('input'),response=el('div'),ref='TRIAL-001';
+       trialBox.style.minWidth='0';response.setAttribute('role','status');
+       trialAmount.inputMode='decimal';trialAmount.setAttribute('aria-label','Simulated receipt in CAD');
+       trialAmount.value=(Math.floor(trialCents(s.available)/2)/100).toFixed(2);
+       let simulate=receiptTrial(s),event;
+       const success=button('Simulate receipt',()=>apply('success'));
+       const fail=button('Simulate failure',()=>apply('failed'));
+       const retry=button('Replay same reference',()=>apply(event));
+       retry.disabled=true;
+       function apply(outcome){
+        if(!active(g)||!item.isConnected||!response.isConnected)return;
+        try{
+         const r=simulate(ref,trialAmount.value.trim(),outcome),a=r.allocation;
+         event=outcome;success.disabled=fail.disabled=trialAmount.disabled=true;retry.disabled=false;
+         response.replaceChildren(el('p',ref+' · '+(r.replay?'Replay ignored · ':'')+(r.outcome==='failed'?'Failed · No cash change':'Simulated success')),
+          el('p','Trial receipts '+r.receipts+' · Journal entries '+r.journal.length+' · Undisputed remaining '+money(a.after)+' · Disputed '+money(a.held)));
+         for(const j of r.journal)response.append(el('p','Debit cash '+money(j.debitCash)+' · Credit receivables '+money(j.creditReceivables)+' · Unapplied customer credit '+money(j.creditUnapplied)));
+         for(const l of a.lines)response.append(el('p',l.invoice+' · Applied '+money(l.applied)));
+        }catch(e){response.textContent=e.message}
+       }
+       trialBox.append(el('legend','Receipt and replay test'),el('p','One separate trial against the statement above. Enter CAD. Surplus stays unapplied. No reminders, transfers or saved entries.'),
+        trialAmount,success,fail,retry,button('Reset receipt trial',()=>{
+         simulate=receiptTrial(s);event=null;success.disabled=fail.disabled=trialAmount.disabled=false;
+         retry.disabled=true;response.replaceChildren();
+        }),response);
+       panel.append(trialBox);
        for(const e of s.entries){
         const line=el('div');
         line.append(button(e.invoice,()=>visit('invoices',e.invoice)),el('p','Due '+e.due+' · Remaining '+cad(e.remaining)+' · Held '+cad(e.held)+' · Available '+cad(e.available)+(e.issued_at?' · Trial issued '+new Date(e.issued_at).toLocaleString():'')));
