@@ -151,6 +151,25 @@ function paymentPlan(s,amount){
  if(left)throw Error('Amount exceeds the undisputed balance.');
  return {lines,buckets,held,after:available-trialCents(amount)};
 }
+// Single-event sandbox per statement. Replaying the reference cannot apply it twice.
+function receiptTrial(s){
+ const initial=paymentPlan(s,0);
+ let recorded=null;
+ return (ref,amount,outcome)=>{
+  const cash=trialCents(amount);
+  if(!cash||!/^TRIAL-[A-Z0-9-]{1,32}$/.test(ref)||!['success','failed'].includes(outcome))throw Error('Choose a positive amount and a valid trial outcome.');
+  if(recorded){
+   if(ref!==recorded.ref||cash!==recorded.requested||outcome!==recorded.outcome)throw Error('Reset the trial before changing the event.');
+   return {...recorded,replay:true};
+  }
+  const received=outcome==='success'?cash:0;
+  const applied=Math.min(received,initial.after),credit=received-applied;
+  const allocation=paymentPlan(s,(applied/100).toFixed(2));
+  const journal=received?[{debitCash:received,creditReceivables:applied,creditUnapplied:credit}]:[];
+  recorded={ref,outcome,requested:cash,receipts:journal.length,journal,allocation,replay:false,notify:false,posting:false};
+  return recorded;
+ };
+}
 function mount(host,{getClient,companyId,allowed}){
  const el=(tag,title)=>{const e=document.createElement(tag);if(title)e.textContent=title;return e};
  const button=(title,fn)=>{const e=el('button',title);e.type='button';e.onclick=fn;return e};
@@ -619,6 +638,32 @@ function mount(host,{getClient,companyId,allowed}){
          ...plan.lines.map(l=>l.invoice+' · Apply '+money(l.applied)+' · Available after '+money(l.remaining)),
          'Undisputed balance after preview '+money(plan.after)+' · Still held '+money(plan.held)];
        }));
+       const trialBox=el('fieldset'),trialAmount=el('input'),response=el('div'),ref='TRIAL-001';
+       trialBox.style.minWidth='0';response.setAttribute('role','status');
+       trialAmount.inputMode='decimal';trialAmount.setAttribute('aria-label','Simulated receipt in CAD');
+       trialAmount.value=(Math.floor(trialCents(s.available)/2)/100).toFixed(2);
+       let simulate=receiptTrial(s),event;
+       const success=button('Simulate receipt',()=>apply('success'));
+       const fail=button('Simulate failure',()=>apply('failed'));
+       const retry=button('Replay same reference',()=>apply(event));
+       retry.disabled=true;
+       function apply(outcome){
+        if(!active(g)||!item.isConnected||!response.isConnected)return;
+        try{
+         const r=simulate(ref,trialAmount.value.trim(),outcome),a=r.allocation;
+         event=outcome;success.disabled=fail.disabled=trialAmount.disabled=true;retry.disabled=false;
+         response.replaceChildren(el('p',ref+' · '+(r.replay?'Replay ignored · ':'')+(r.outcome==='failed'?'Failed · No cash change':'Simulated success')),
+          el('p','Trial receipts '+r.receipts+' · Journal entries '+r.journal.length+' · Undisputed remaining '+money(a.after)+' · Disputed '+money(a.held)));
+         for(const j of r.journal)response.append(el('p','Debit cash '+money(j.debitCash)+' · Credit receivables '+money(j.creditReceivables)+' · Unapplied customer credit '+money(j.creditUnapplied)));
+         for(const l of a.lines)response.append(el('p',l.invoice+' · Applied '+money(l.applied)));
+        }catch(e){response.textContent=e.message}
+       }
+       trialBox.append(el('legend','Receipt and replay test'),el('p','One separate trial against the statement above. Enter CAD. Surplus stays unapplied. No reminders, transfers or saved entries.'),
+        trialAmount,success,fail,retry,button('Reset receipt trial',()=>{
+         simulate=receiptTrial(s);event=null;success.disabled=fail.disabled=trialAmount.disabled=false;
+         retry.disabled=true;response.replaceChildren();
+        }),response);
+       panel.append(trialBox);
        for(const e of s.entries){
         const line=el('div');
         line.append(button(e.invoice,()=>visit('invoices',e.invoice)),el('p','Due '+e.due+' · Remaining '+cad(e.remaining)+' · Held '+cad(e.held)+' · Available '+cad(e.available)+(e.issued_at?' · Trial issued '+new Date(e.issued_at).toLocaleString():'')));
