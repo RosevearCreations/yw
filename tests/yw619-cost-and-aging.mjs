@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 const js=readFileSync(new URL('../js/yw927-demo.js',import.meta.url),'utf8');
 const context={window:{}};
-vm.runInNewContext(js.replace('window.YW927Demo={mount}', 'window.YW927Demo={costPlan,paymentPlan}'),context);
+vm.runInNewContext(js.replace('window.YW927Demo={mount}', 'window.YW927Demo={costPlan,paymentPlan,receiptTrial}'),context);
 const {costPlan,paymentPlan}=context.window.YW927Demo;
 const d={revenue:620,labour:198,materials:76,contribution:346};
 const plan=costPlan(d,90,40,50,30,10,400);
@@ -30,3 +30,29 @@ for(const patch of [{due:'2026-02-30'},{invoice:'I2'},{available:2},{held:-1}]){
  const copy=structuredClone(s);Object.assign(copy.entries[0],patch);assert.throws(()=>paymentPlan(copy,1));
 }
 console.log('Cost, ageing and dispute preview checks passed');
+
+const {receiptTrial}=context.window.YW927Demo;
+const run=receiptTrial(s);
+const first=run('TRIAL-A',4,'success');
+assert.equal(first.allocation.after,400);
+assert.equal(first.allocation.held,200);
+assert.equal(first.notify,false);
+assert.equal(first.posting,false);
+const again=run('TRIAL-A',4,'success');
+assert.equal(again.replay,true);
+assert.equal(again.receipts,1);
+assert.equal(again.journal.length,1);
+assert.equal(again.allocation.after,400);
+assert.throws(()=>run('TRIAL-A',5,'success'));
+assert.throws(()=>run('TRIAL-A',4,'failed'));
+const fail=receiptTrial(s)('TRIAL-B',4,'failed');
+assert.equal(fail.allocation.after,800);
+assert.equal(fail.receipts,0);
+assert.equal(fail.journal.length,0);
+const surplus=receiptTrial(s)('TRIAL-C',10,'success');
+assert.equal(surplus.journal[0].creditUnapplied,200);
+assert.equal(surplus.journal[0].creditReceivables,800);
+assert.equal(surplus.allocation.held,200);
+assert.equal(surplus.allocation.after,0);
+assert.throws(()=>receiptTrial(s)('TRIAL-D',0,'success'));
+console.log('Replay, failed payment, partial payment and surplus passed');
